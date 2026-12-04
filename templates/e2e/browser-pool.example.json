@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "mode": "pool",
+  "description": "Default recommended multi-slot trusted Chrome pool. Quick-switch to single-slot mode by setting mode='single' or env BROWSER_POOL_MODE=single.",
+  "loginGlobalLockPath": "/var/lib/multi-agent-delivery/locks/browser-login-global.lock",
+  "loginMinIntervalMs": 30000,
+  "cooldownStatePath": "/var/lib/multi-agent-delivery/browser-pool-health.json",
+  "authCooldownMs": 1800000,
+  "slots": [
+    {
+      "id": "slot-1",
+      "enabled": true,
+      "priority": 10,
+      "cdpEndpoint": "http://127.0.0.1:9223",
+      "lockPath": "/var/lib/multi-agent-delivery/locks/browser-9223.lock",
+      "display": ":121",
+      "xpraPort": 14510,
+      "stateDir": "/var/lib/multi-agent-delivery/chrome-slots/slot-1",
+      "accountIndex": 2,
+      "strictAccount": true,
+      "disableExtensions": true
+    },
+    {
+      "id": "slot-0",
+      "enabled": true,
+      "priority": 20,
+      "cdpEndpoint": "http://127.0.0.1:9222",
+      "lockPath": "/var/lib/multi-agent-delivery/locks/browser-9222.lock",
+      "display": ":99",
+      "xpraPort": 14500,
+      "stateDir": "/var/lib/multi-agent-delivery/chrome-slots/main",
+      "accountIndex": 1,
+      "strictAccount": true,
+      "disableExtensions": false
+    }
+  ]
+}

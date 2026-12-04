@@ -13,16 +13,17 @@ description: 通过单槽浏览器文件锁与请求级流量染色，在真实�
 2. 已读取隔离测试账号配置（`[TODO: 例如 .env.test 路径，严禁打印明文密码/Cookie]`）。
 
 ## 项目定制占位符（接入前替换）
-- **浏览器锁文件路径**：`[TODO: 例如 /var/lib/multi-agent-delivery/locks/browser-slot.lock]`
-- **持久化 Chrome Profile 目录**：`[TODO: 例如 /var/lib/multi-agent-delivery/chrome-profile]`
-- **路由染色策略**：`[TODO: 使用 Playwright context.setExtraHTTPHeaders 或 page.route 仅对目标域名注入预览路由头，严禁改宿主机全局代理]`
+- **浏览器池配置（默认推荐多槽位池；`BROWSER_POOL_MODE=single` 可秒切单槽位）**：`[TODO: 例如 /var/lib/multi-agent-delivery/browser-pool.json，参考 templates/e2e/browser-pool.example.json]`
+- **单槽位回退锁文件路径**：`[TODO: 例如 /var/lib/multi-agent-delivery/locks/browser-9222.lock]`
+- **写任务槽位粘性文件**：`[TODO: <task-root>/browser-slot.json；中断恢复或增量复验传 preferredSlot + strictSlot: true，遇冷却立即 Fail-Fast]`
+- **路由染色策略**：`[TODO: 使用 Playwright context.route 在 BrowserContext 级仅对目标域名注入预览路由头（覆盖主页/子页签/iframe），严禁改宿主机全局代理]`
 - **录屏转码工具与硬超时**：`[TODO: 例如 ffmpeg，单次录屏硬超时 300 秒]`
 
 ## 标准执行步骤
 
-### 第 1 步：申请持久化浏览器单槽锁（必须 `try / finally` 释放）
-1. 申请独占文件锁（含 PID 存活检测与租约过期回收，防止上一次崩溃留下死锁）。
-2. 检查持久化 Profile 的测试账号登录态：若页面重定向至登录页且无法通过测试账号静默恢复，立即返回 `outcome: "blocked"`, `blocker.kind: "auth"`，严禁跳过登录或伪造通过。
+### 第 1 步：申请可信浏览器槽位锁（默认多槽位池，必须 `try / finally` 释放）
+1. 通过池调度器按优先级申请空闲健康槽位的文件锁（含 PID 存活检测与过期回收；若为写任务续跑则使用 `preferredSlot + strictSlot: true`，严禁单进程嵌套申请双锁）。
+2. 检查槽位持久化 Profile 的测试账号登录态与绑定 UID 归属：若掉登录走全局登录节流锁受控恢复；若单槽位命中人机验证码写冷却并自动切换至池内其他健康槽位；全池不可用或 `strictSlot` 处于冷却时立即返回 `outcome: "blocked"`, `blocker.kind: "auth"`（附对应槽位远程桌面地址）。
 
 ### 第 2 步：逐条执行封存 `case-plan.json`（支持同 `revision` 返工增量复验）
 1. 若 `input.json` 携带 `revalidation.mode === "scoped"`，仅对 `revalidation.requiredCaseIds` 执行真实交互与断言；其余 `carriedForwardCaseIds` 无需重跑，由归集脚本自动回填为 `status: "carried_forward"`（带 `carriedFrom` 溯源与原 SHA-256 证据校验）。

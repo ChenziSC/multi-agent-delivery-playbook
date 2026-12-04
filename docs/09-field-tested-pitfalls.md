@@ -118,14 +118,15 @@ flowchart TB
 
 ## 三、真机验收、宿主与上下文层（#9 – #12）
 
-### 坑点 #9：现代浏览器硬件绑定会话（DBSC）导致掉登录
+### 坑点 #9：现代浏览器硬件绑定会话（DBSC）导致掉登录 & 多槽位扩容陷阱
 
-- **真实故障现象**：自动化脚本试图把已登录 Chrome 的 Cookie 导出并注入到一个新的无头浏览器实例里并发跑多条用例，结果页面刚打开就立刻 302 跳回登录页；或者两个并发进程同时打开同一个 Chrome Profile 目录，直接触发锁冲突甚至损坏会话库。
-- **底层根因**：现代浏览器与主流网站广泛启用 **DBSC（Device Bound Session Credentials，设备绑定会话凭据）** 与硬件安全密钥，Cookie 与特定浏览器实例的底层密钥库强绑定，单纯复制 Cookie 文件无法通过风控校验。
-- **确定性解法**：
-  - **严禁导出/复制 Cookie**；
-  - 在宿主机维护**单一持久化 Chrome Profile**，所有需要登录态的 E2E 验收通过 **单槽独占文件锁（含 PID 活性检测 + 租约超时回收）** 串行租用该浏览器实例（参考 [templates/e2e/playwright-slot-lock-and-routing.mjs](../templates/e2e/playwright-slot-lock-and-routing.mjs)）；
-  - 通过 Playwright `context.route` 在 Tab/请求级仅对目标域名注入预览环境染色头，绝不修改宿主机全局系统代理。
+- **真实故障现象**：自动化脚本试图把已登录 Chrome 的 Cookie 导出并注入到一个新的无头浏览器实例里并发跑多条用例，结果页面刚打开就立刻 302 跳回登录页或弹出验证码；而强行在同一块 X11 Display 里多开 Chrome 又会互相遮挡导致录屏断帧。
+- **底层根因**：现代浏览器与主流网站广泛启用 **DBSC（Device Bound Session Credentials，设备绑定会话凭据）**，Cookie 与特定持久化 Profile 的本地不可导出密钥强绑定；同时 X11 compositor 会对被遮挡/失焦窗口降帧。
+- **确定性解法（双模式并存，默认推荐多槽位池）**：
+  - **严禁导出/复制 Cookie 到新无头进程**；
+  - **默认推荐多槽位持久化可信 Chrome 池**：每槽位独占独立 X11 Display、独立持久化 Profile、独立 CDP/Xpra 端口、独立文件锁、`--disable-extensions` 与 `1:1` 固定主账号（强校验 UID 防双槽位登同号），配合全局登录互斥节流锁（≥ 30s）、单槽位风控冷却自动切槽、写任务 `strictSlot` Fail-Fast 与 2 分钟 `systemd timer` 自愈；
+  - **轻量回退单槽模式**：单账号/极简环境可通过 `BROWSER_POOL_MODE=single` 或 `browser-pool.json` 一键在 30 秒内切回单槽位串行租约；
+  - 两种模式均通过 Playwright `context.route()` 在请求级仅对目标域名注入预览染色头，绝不修改宿主机全局系统代理。
 
 ---
 
