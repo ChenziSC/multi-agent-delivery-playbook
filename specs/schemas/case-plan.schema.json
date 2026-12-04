@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/multi-agent-delivery-playbook/schemas/case-plan.schema.json",
+  "title": "Acceptance Case Plan and Observations",
+  "description": "Schema covering both Architect-authored acceptance case plans (cases) and Validator-recorded runtime results (observations).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "cases"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "layer", "requirements", "group", "preconditions", "steps"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^CASE-[0-9]{2,4}$"
+          },
+          "title": { "type": "string", "minLength": 1 },
+          "layer": {
+            "type": "string",
+            "enum": ["ui_e2e", "api_integration", "unit", "manual"]
+          },
+          "requirements": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "pattern": "^REQ-[0-9]{2,4}$" }
+          },
+          "targets": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 },
+            "description": "Required for ui_e2e and api_integration layers; references TaskSpec.targets[].applicationId."
+          },
+          "group": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Logical execution group (e.g. 'smoke', 'critical-path', 'edge-cases')."
+          },
+          "preconditions": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "cleanup": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "action", "expected"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "action": { "type": "string", "minLength": 1 },
+                "expected": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "layer": { "enum": ["ui_e2e", "api_integration"] }
+              }
+            },
+            "then": { "required": ["targets"] }
+          }
+        ]
+      }
+    },
+    "observations": {
+      "type": "array",
+      "description": "Populated during Validation stage; every automated case must have a corresponding observation.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status", "assertions", "evidence"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^CASE-[0-9]{2,4}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["passed", "failed", "blocked"]
+          },
+          "assertions": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "status", "evidence"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "status": { "type": "string", "enum": ["passed", "failed"] },
+                "evidence": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["type", "path"],
+              "properties": {
+                "type": { "type": "string", "enum": ["screenshot", "video", "log", "http_trace"] },
+                "path": { "type": "string", "minLength": 1 },
+                "note": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

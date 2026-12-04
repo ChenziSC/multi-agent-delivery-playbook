@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/multi-agent-delivery-playbook/schemas/task-spec.schema.json",
+  "title": "Delivery Task Specification (TaskSpec)",
+  "description": "Immutable task specification created at bootstrap and persisted in L2 SQLite tasks table.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "platformId",
+    "title",
+    "mode",
+    "root",
+    "sources",
+    "workspaces",
+    "requirements",
+    "targets",
+    "roles",
+    "destination",
+    "decisionActor",
+    "sessions",
+    "captures"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{2,63}$",
+      "description": "Globally unique task identifier; must align with isolated target spaceName."
+    },
+    "platformId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Platform adapter identifier (matches DeliveryAdapter.platformId)."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["full", "commit", "ui-human"],
+      "description": "Pipeline execution mode: full (7 stages), commit (5 stages, no deploy/E2E), ui-human (5 stages, human UI verification)."
+    },
+    "root": {
+      "type": "string",
+      "pattern": "^/",
+      "description": "Absolute root directory dedicated to this task. All workspaces must reside under <root>/workspace/."
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["repository", "revision"],
+        "properties": {
+          "repository": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Logical repository identifier (e.g. acme/web-portal)."
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Baseline branch name, tag, or exact 40-char commit SHA."
+          },
+          "resolvedCommit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$",
+            "description": "Exact commit SHA resolved during verifySources."
+          }
+        }
+      }
+    },
+    "workspaces": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["repository", "path", "branch"],
+        "properties": {
+          "repository": { "type": "string", "minLength": 1 },
+          "path": {
+            "type": "string",
+            "pattern": "^/.+/workspace/.+",
+            "description": "Isolated git worktree path strictly inside <root>/workspace/."
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Dedicated task branch created exclusively for this task."
+          }
+        }
+      }
+    },
+    "requirements": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "description", "coverage"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^REQ-[0-9]{2,4}$"
+          },
+          "description": { "type": "string", "minLength": 1 },
+          "coverage": {
+            "type": "string",
+            "enum": ["automated_e2e", "unit_or_integration", "manual_human_check"],
+            "description": "How this requirement will be verified."
+          }
+        }
+      }
+    },
+    "targets": {
+      "type": "array",
+      "description": "Deployment or preview target environments; empty allowed in commit mode.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["applicationId", "repository", "spaceName"],
+        "properties": {
+          "applicationId": { "type": "string", "minLength": 1 },
+          "repository": { "type": "string", "minLength": 1 },
+          "spaceName": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Isolated preview environment identifier; invariant: spaceName === task.id (or deterministic task-scoped namespace)."
+          },
+          "previewBaseUrl": { "type": "string", "format": "uri" }
+        }
+      }
+    },
+    "roles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["leader", "architect", "developer", "reviewer"],
+      "properties": {
+        "leader": { "$ref": "#/$defs/roleBinding" },
+        "architect": { "$ref": "#/$defs/roleBinding" },
+        "developer": { "$ref": "#/$defs/roleBinding" },
+        "reviewer": { "$ref": "#/$defs/roleBinding" },
+        "validator": { "$ref": "#/$defs/roleBinding" },
+        "incident": { "$ref": "#/$defs/roleBinding" }
+      }
+    },
+    "destination": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channelId"],
+      "properties": {
+        "channelId": { "type": "string", "minLength": 1 },
+        "threadId": { "type": "string" },
+        "provider": {
+          "type": "string",
+          "enum": ["feishu", "wecom", "slack", "discord", "github", "custom"]
+        }
+      }
+    },
+    "decisionActor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowedActorIds"],
+      "properties": {
+        "allowedActorIds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Human user IDs authorized to approve/reject designs and override blockers."
+        },
+        "allowLeaderProxy": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether explicit @Leader replies from allowedActorIds can proxy interactive card actions."
+        }
+      }
+    },
+    "sessions": {
+      "type": "object",
+      "description": "Per-role isolated L1 gateway session keys.",
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "captures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["captureId", "channelId", "cursor"],
+        "properties": {
+          "captureId": { "type": "string", "minLength": 1 },
+          "channelId": { "type": "string", "minLength": 1 },
+          "cursor": { "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "roleBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["botId", "model"],
+      "properties": {
+        "botId": { "type": "string", "minLength": 1 },
+        "model": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

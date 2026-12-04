@@ -1,0 +1,9 @@
+# Local private sanitization blocklist (never commit private keywords)
+.sanitize-blocklist.txt
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

@@ -1,0 +1,122 @@
+{
+  "$schema": "https://example.org/multi-agent-delivery-playbook/schemas/project-config.example.json",
+  "platformId": "acme-saas-github-feishu",
+  "description": "Clean-Room example configuration for a multi-repo web + API product using GitHub, open-source BotMux (Feishu/WeCom), Vercel Preview, and Docker Compose.",
+  "gateway": {
+    "provider": "botmux",
+    "repository": "https://github.com/deepcoldy/botmux",
+    "imChannelType": "feishu",
+    "adminApiBaseUrl": "http://127.0.0.1:18780",
+    "controlPlanePort": 18790,
+    "capturePollIntervalMs": 2000
+  },
+  "storage": {
+    "stateRoot": "/var/lib/multi-agent-delivery",
+    "sqlitePath": "/var/lib/multi-agent-delivery/state.sqlite",
+    "walMode": true,
+    "workspaceSubdir": "workspace"
+  },
+  "repositories": [
+    {
+      "id": "acme/web-portal",
+      "gitUrl": "git@github.com:acme/web-portal.git",
+      "defaultBranch": "main",
+      "stack": "react-spa",
+      "localChecks": [
+        "pnpm typecheck",
+        "pnpm lint",
+        "pnpm test --run"
+      ],
+      "preview": {
+        "provider": "vercel-preview",
+        "identityTransport": "static_script_tag",
+        "scriptElementId": "runtime-static-identity",
+        "sourceProofHeader": "X-Runtime-Source-Proof"
+      }
+    },
+    {
+      "id": "acme/order-api",
+      "gitUrl": "git@github.com:acme/order-api.git",
+      "defaultBranch": "main",
+      "stack": "go-http",
+      "localChecks": [
+        "go test ./...",
+        "go vet ./..."
+      ],
+      "preview": {
+        "provider": "docker-compose-preview",
+        "identityTransport": "http_header",
+        "identityEndpoint": "/_runtime/identity",
+        "identityHeader": "X-Runtime-Identity",
+        "sampleCount": 3
+      }
+    }
+  ],
+  "roles": {
+    "leader": {
+      "botId": "bot_leader_app",
+      "agentCli": "codex",
+      "model": "balanced-orchestrator",
+      "promptFile": "dist/prompts/leader.md",
+      "writeAccess": false
+    },
+    "architect": {
+      "botId": "bot_architect_app",
+      "agentCli": "claude-code",
+      "model": "high-reasoning",
+      "promptFile": "dist/prompts/architect.md",
+      "writeAccess": false
+    },
+    "developer": {
+      "botId": "bot_developer_app",
+      "agentCli": "codex",
+      "model": "high-throughput-coder",
+      "promptFile": "dist/prompts/developer.md",
+      "writeAccess": true
+    },
+    "reviewer": {
+      "botId": "bot_reviewer_app",
+      "agentCli": "claude-code",
+      "model": "high-reasoning-independent",
+      "promptFile": "dist/prompts/reviewer.md",
+      "writeAccess": false
+    },
+    "validator": {
+      "botId": "bot_validator_app",
+      "agentCli": "codex",
+      "model": "multimodal-verifier",
+      "promptFile": "dist/prompts/validator.md",
+      "writeAccess": false
+    },
+    "incident": {
+      "botId": "bot_incident_app",
+      "agentCli": "claude-code",
+      "model": "high-reasoning",
+      "promptFile": "dist/prompts/incident.md",
+      "writeAccess": false
+    }
+  },
+  "governance": {
+    "defaultMode": "commit",
+    "allowedModes": ["commit", "ui-human", "full"],
+    "maxConcurrentTasksPerChannel": 1,
+    "requireExplicitLeaderMention": true,
+    "preflightDimensions": [
+      "scope_and_entries",
+      "external_dependencies",
+      "testability"
+    ],
+    "maxReportMediaItems": 6
+  },
+  "e2e": {
+    "runner": "playwright",
+    "browserLockFile": "/var/lib/multi-agent-delivery/locks/browser-slot.lock",
+    "profileDir": "/var/lib/multi-agent-delivery/chrome-profile",
+    "trafficRoutingMode": "per-request-header",
+    "recording": {
+      "enabled": true,
+      "hardTimeoutSeconds": 300,
+      "encoder": "ffmpeg"
+    }
+  }
+}

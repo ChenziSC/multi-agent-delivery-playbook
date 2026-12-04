@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/multi-agent-delivery-playbook/schemas/delivery-report.schema.json",
+  "title": "Final Delivery Report Payload",
+  "description": "Validated and read-back verified delivery report published by L3 deliverReport before releasing task locks.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "changes",
+    "validation",
+    "release",
+    "limitations",
+    "document",
+    "links",
+    "inventory",
+    "media"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1500
+    },
+    "changes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "1 to 5 concise bullet points summarizing key functional and architectural changes."
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "passedCases", "totalCases", "runtimeIdentityVerified"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["full", "commit", "ui-human"] },
+        "passedCases": { "type": "integer", "minimum": 0 },
+        "totalCases": { "type": "integer", "minimum": 0 },
+        "runtimeIdentityVerified": { "type": "boolean" },
+        "notes": { "type": "string" }
+      }
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["readyToMerge", "nextSteps"],
+      "properties": {
+        "readyToMerge": { "type": "boolean" },
+        "nextSteps": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Explicitly documented known limits, deferred items, or manual verification reminders."
+    },
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["documentId", "url", "revision", "snapshot"],
+      "properties": {
+        "documentId": { "type": "string", "minLength": 1 },
+        "url": { "type": "string", "format": "uri" },
+        "revision": { "type": "integer", "minimum": 1 },
+        "snapshot": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 digest read back after publishing the external report document."
+        }
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "url"],
+        "properties": {
+          "label": { "type": "string", "minLength": 1 },
+          "url": { "type": "string", "format": "uri" }
+        }
+      }
+    },
+    "inventory": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Exhaustive inventory of modified external artifacts across 4 canonical kinds.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "name", "location", "status"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["repository", "configuration", "database", "other"]
+          },
+          "name": { "type": "string", "minLength": 1 },
+          "location": { "type": "string", "minLength": 1 },
+          "status": { "type": "string", "minLength": 1 },
+          "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+        }
+      }
+    },
+    "media": {
+      "type": "array",
+      "maxItems": 6,
+      "description": "At most 6 visual evidence attachments (screenshots or segmented walkthrough videos).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "title", "path"],
+        "properties": {
+          "type": { "type": "string", "enum": ["image", "video"] },
+          "title": { "type": "string", "minLength": 1 },
+          "path": { "type": "string", "minLength": 1 },
+          "cover": {
+            "type": "string",
+            "description": "Cover image path; required when type === 'video'."
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Video clip duration in milliseconds; required when type === 'video'."
+          }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "type": { "const": "video" } } },
+            "then": { "required": ["cover", "durationMs"] }
+          }
+        ]
+      }
+    }
+  }
+}

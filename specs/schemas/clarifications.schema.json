@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/multi-agent-delivery-playbook/schemas/clarifications.schema.json",
+  "title": "Three-Dimension Preflight Clarifications (clarifications.json)",
+  "description": "Structured preflight record audited by L3 checkInputs before allowing design approval or development.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "revision", "openHighPriority", "preflightChecks"],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["skipped_clear", "resolved", "pending"],
+      "description": "L3 checkInputs only passes when status is 'skipped_clear' or 'resolved' AND openHighPriority === 0."
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "openHighPriority": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Count of unresolved high-priority forks; must be 0 to pass checkInputs."
+    },
+    "preflightChecks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope_and_entries", "external_dependencies", "testability"],
+      "properties": {
+        "scope_and_entries": { "$ref": "#/$defs/preflightDimension" },
+        "external_dependencies": { "$ref": "#/$defs/preflightDimension" },
+        "testability": { "$ref": "#/$defs/preflightDimension" }
+      }
+    },
+    "resolvedItems": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "question", "decision", "decidedBy"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "question": { "type": "string", "minLength": 1 },
+          "decision": { "type": "string", "minLength": 1 },
+          "decidedBy": { "type": "string", "minLength": 1 },
+          "sourceMessageId": { "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "preflightDimension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "evidence", "hasUnresolvedFork"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["clear", "clarified", "needs_input"]
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Code path, spec anchor, or user confirmation proving this dimension was inspected."
+        },
+        "hasUnresolvedFork": {
+          "type": "boolean",
+          "description": "If true, L3 checkInputs must block until resolved with human."
+        }
+      }
+    }
+  }
+}
