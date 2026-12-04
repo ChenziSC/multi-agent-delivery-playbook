@@ -36,9 +36,10 @@
   - `skill-retrospective-capture`
 - 将其中所有 `[TODO: ...]` 占位符替换为目标项目的真实路径、校验命令与 Git CLI（如 `gh` 或 `glab`）。
 
-### 第 5 步：生成 L1 网关配置草稿与 L3 Adapter 起步清单
+### 第 5 步：接入 L2 参考内核、L1 网关配置草稿与 L3 Adapter 骨架
+- 直接复用本仓库的零依赖 L2 参考内核 `reference-runtime/`（运行 `cd reference-runtime && npm test` 验证当前 Node 22+ 环境全绿），不必从零手写 SQLite 状态机与并发队列；
 - 基于 `templates/gateway/` 生成脱敏的 `botmux.config.json` 草稿与 `.env.example`（所有密钥保持占位符，提醒我按最小权限矩阵创建 6 个独立 Bot）；
-- 复制 `templates/adapter-skeleton/adapter.ts` 到控制面目录并标明 Phase 1 仅需补齐的外部调用点。
+- 复制 `templates/adapter-skeleton/adapter.ts` 到控制面目录并标明 Phase 1 仅需补齐的外部调用点；对照 `docs/09-field-tested-pitfalls.md` 提前检查 `$HOME` 软链接、交互式 Git Hook 与终态解绑等常见暗坑。
 
 ### 第 6 步：输出清晰的《人工确认与冷启动验收 5 步清单》
 - 列出需要我手动完成的事项（创建 6 Bot 填 `.env`、开启主干保护、拉起网关）；

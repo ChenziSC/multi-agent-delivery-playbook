@@ -84,8 +84,10 @@ flowchart TB
 6. [06 · L4 运行身份探针与真机验收底座](docs/06-runtime-identity-and-e2e.md) —— Go/Node/SPA 三栈运行身份证明、单槽浏览器文件锁、路由级流量染色与分段录屏。
 7. [07 · 任意业务平台从 0 接入指南](docs/07-onboarding-any-platform.md) —— Phase 1（1–2 天 `commit` 模式冷启动）→ Phase 2（`full` 模式真机闭环）与同机多平台隔离。
 8. [08 · 白板项目接入准备与 Skill 渐进沉淀指南](docs/08-project-readiness-and-skills.md) —— 划清“搭平台 vs 备项目”边界、白板项目体检清单、Skills 三层金字塔与从 0 到 N 的造血飞轮。
+9. [09 · 生产实战 12 大暗坑与确定性解法](docs/09-field-tested-pitfalls.md) —— Worktree 同分支锁、TaskQueue 防饥饿、终态漏解绑、异步交接超时、2-Tick 告警防抖、IM 回读改写、孤儿 Run、`dispatch_unknown`、DBSC 掉登录、存量基线噪音、软链接/PATH 漂移与全局检索风控。
 
-### 2. 白板项目一键启动入口（Starter Kit）
+### 2. 白板项目一键启动入口（Starter Kit & Reference Kernel）
+- **零依赖 L2 参考内核（可直接运行）**：[reference-runtime/](reference-runtime/) —— 基于 Node.js 22+ 原生 `node:sqlite` 的 Clean-Room 可运行 L2 状态机内核（含 SQLite WAL 三表、`carried_forward` 门禁、`TaskQueue`、`ErrorDebouncer` 与完整单测）。
 - **AI 引导式初始化**：[BOOTSTRAP.md](BOOTSTRAP.md) —— 把本仓库与你的白板项目一起交给 Coding Agent，自动体检并生成定制化 `AGENTS.md`、配置、提示词与骨架 Skills。
 - **目标业务仓最小模板**：[templates/target-repo-AGENTS.example.md](templates/target-repo-AGENTS.example.md) —— 30–60 分钟让白板项目达到 Phase 1 准入标准。
 - **端到端全流程黄金样板**：[examples/sample-task-walkthrough/](examples/sample-task-walkthrough/) —— 虚构跨仓需求从初始化、澄清、Review 打回修复到交付报告的完整 JSON 快照。

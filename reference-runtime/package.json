@@ -1,0 +1,14 @@
+{
+  "name": "multi-agent-delivery-reference-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency Clean-Room L2 deterministic delivery state machine reference runtime (Node.js 22+ native sqlite).",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "exports": "./src/index.mjs",
+  "scripts": {
+    "test": "node --test src/__tests__/*.test.mjs"
+  }
+}
