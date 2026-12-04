@@ -1,0 +1,87 @@
+{
+  "id": "task-20260601-order-filter",
+  "platformId": "acme-saas-github-feishu",
+  "title": "订单列表支持按支付与履约状态组合筛选",
+  "mode": "full",
+  "root": "/var/lib/multi-agent-delivery/tasks/task-20260601-order-filter",
+  "sources": [
+    {
+      "repository": "acme/web-portal",
+      "revision": "main",
+      "resolvedCommit": "1111111111111111111111111111111111111111"
+    },
+    {
+      "repository": "acme/order-api",
+      "revision": "main",
+      "resolvedCommit": "2222222222222222222222222222222222222222"
+    }
+  ],
+  "workspaces": [
+    {
+      "repository": "acme/web-portal",
+      "path": "/var/lib/multi-agent-delivery/tasks/task-20260601-order-filter/workspace/web-portal",
+      "branch": "feat/task-20260601-order-filter"
+    },
+    {
+      "repository": "acme/order-api",
+      "path": "/var/lib/multi-agent-delivery/tasks/task-20260601-order-filter/workspace/order-api",
+      "branch": "feat/task-20260601-order-filter"
+    }
+  ],
+  "requirements": [
+    {
+      "id": "REQ-01",
+      "description": "后端 GET /api/v1/orders 支持 status 查询参数（支持多选逗号分隔），非法状态值返回 400 而非 500。",
+      "coverage": "automated_e2e"
+    },
+    {
+      "id": "REQ-02",
+      "description": "前端订单列表页新增状态多选筛选器，并将选中状态同步至 URL Query，刷新页面保持筛选结果。",
+      "coverage": "automated_e2e"
+    }
+  ],
+  "targets": [
+    {
+      "applicationId": "web-portal",
+      "repository": "acme/web-portal",
+      "spaceName": "preview-task-20260601-order-filter",
+      "previewBaseUrl": "https://preview-task-20260601-order-filter.example.com"
+    },
+    {
+      "applicationId": "order-api",
+      "repository": "acme/order-api",
+      "spaceName": "preview-task-20260601-order-filter",
+      "previewBaseUrl": "https://api-preview-task-20260601-order-filter.example.com"
+    }
+  ],
+  "roles": {
+    "leader": { "botId": "bot_leader_app", "model": "balanced-orchestrator" },
+    "architect": { "botId": "bot_architect_app", "model": "high-reasoning" },
+    "developer": { "botId": "bot_developer_app", "model": "high-throughput-coder" },
+    "reviewer": { "botId": "bot_reviewer_app", "model": "high-reasoning-independent" },
+    "validator": { "botId": "bot_validator_app", "model": "multimodal-verifier" },
+    "incident": { "botId": "bot_incident_app", "model": "high-reasoning" }
+  },
+  "destination": {
+    "channelId": "oc_chat_demo_order_filter",
+    "provider": "feishu"
+  },
+  "decisionActor": {
+    "allowedActorIds": ["user_owner_alice"],
+    "allowLeaderProxy": true
+  },
+  "sessions": {
+    "leader": "sess_order_filter_leader",
+    "architect": "sess_order_filter_architect",
+    "developer": "sess_order_filter_developer",
+    "reviewer": "sess_order_filter_reviewer",
+    "validator": "sess_order_filter_validator"
+  },
+  "captures": [
+    {
+      "captureId": "cap_order_filter_01",
+      "channelId": "oc_chat_demo_order_filter",
+      "cursor": "1042"
+    }
+  ]
+}

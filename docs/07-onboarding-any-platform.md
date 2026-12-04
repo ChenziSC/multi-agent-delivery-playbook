@@ -2,6 +2,8 @@
 
 > **一句话核心结论**：不要一上来就追求全套探针和真机录屏——任何新业务平台都应分 **Phase 1（1–2 天跑通 `commit` 模式骨架）→ Phase 2（1–2 周补齐 `full` 模式预览与真机验真）→ Phase 3（规模化并发与持续沉淀）** 三阶段渐进落地。
 
+> **前置阅读提示**：如果你面对的是一个尚无 `AGENTS.md`、单测或 Skill 沉淀的**白板业务项目**，请先按 [08 · 白板项目接入准备与 Skill 渐进沉淀指南](08-project-readiness-and-skills.md) 完成项目体检，或直接用 [BOOTSTRAP.md](../BOOTSTRAP.md) 让 Coding Agent 引导完成初始化。
+
 ---
 
 ## 1. 以「开源 BotMux + 飞书/企业微信 + GitHub」为例的接入全景

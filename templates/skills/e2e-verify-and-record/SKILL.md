@@ -1,0 +1,46 @@
+---
+name: e2e-verify-and-record
+description: 通过单槽浏览器文件锁与请求级流量染色，在真实预览环境中按封存 case-plan.json 逐条执行 Playwright 自动化断言、保存独立编号截图与分段录屏，输出 observations.json。适用于 Phase 2 full 模式的 Validator 角色。
+---
+
+# 真机端到端验收与分段录屏（E2E Verify & Record）
+
+> **适用角色**：Validator（真机只读验收）  
+> **受管模式兼容**：禁止修改业务源码；禁止删改封存 `case-plan.json` 中的断言。
+
+## 前置门禁
+1. 已完成 `runtime-identity-verify` 且全部受测目标通过五要素验真；
+2. 已读取隔离测试账号配置（`[TODO: 例如 .env.test 路径，严禁打印明文密码/Cookie]`）。
+
+## 项目定制占位符（接入前替换）
+- **浏览器锁文件路径**：`[TODO: 例如 /var/lib/multi-agent-delivery/locks/browser-slot.lock]`
+- **持久化 Chrome Profile 目录**：`[TODO: 例如 /var/lib/multi-agent-delivery/chrome-profile]`
+- **路由染色策略**：`[TODO: 使用 Playwright context.setExtraHTTPHeaders 或 page.route 仅对目标域名注入预览路由头，严禁改宿主机全局代理]`
+- **录屏转码工具与硬超时**：`[TODO: 例如 ffmpeg，单次录屏硬超时 300 秒]`
+
+## 标准执行步骤
+
+### 第 1 步：申请持久化浏览器单槽锁（必须 `try / finally` 释放）
+1. 申请独占文件锁（含 PID 存活检测与租约过期回收，防止上一次崩溃留下死锁）。
+2. 检查持久化 Profile 的测试账号登录态：若页面重定向至登录页且无法通过测试账号静默恢复，立即返回 `outcome: "blocked"`, `blocker.kind: "auth"`，严禁跳过登录或伪造通过。
+
+### 第 2 步：逐条执行封存 `case-plan.json`
+1. 对每条 `CASE-xx` 按顺序执行 `preconditions` → `steps` → 客观断言；
+2. **禁止跳测谎报**：若某条 Case 未执行，状态只能记录为 `blocked` / `not_run`，绝不能标为 `passed`；
+3. 为关键成功态与所有失败现场保存独立命名截图（如 `CASE-01-step2-pass.png`），并收集对应控制台报错与关键 API 响应状态。
+
+### 第 3 步：验收通过后录制精简分段视频
+1. 仅对核心用户路径录制干净的成功态分段视频（使用 `ffmpeg` 转码并校验帧率与时长，设置 300 秒硬超时防卡死）；
+2. 挑选最具代表性的视觉证据（最终合入交付报告的截图 + 视频总数不超过 6 项，视频必须附带封面图 `cover` 与 `durationMs`）。
+
+### 第 4 步：归因、数据清理与锁释放
+1. 在 `finally` 块中执行每条 Case 的 `cleanup` 清理测试脏数据，并释放浏览器单槽锁；
+2. 将全量结果写入 `observations.json`（符合 `case-plan.schema.json`）：
+   - 全部阻断断言通过 → `outcome: "passed"`；
+   - 真实产品缺陷 → `outcome: "failed"`, `failureKind: "product"`（自动回流 Developer 修复）；
+   - 账号失效/外部依赖宕机 → `outcome: "blocked"`, `blocker.kind: "environment" | "auth"`。
+
+## 硬禁区
+- 严禁通过本地 Mock 拦截接口来冒充真实预览环境验收通过；
+- 严禁导出或打印浏览器 Cookie/Token 到日志或截图；
+- 严禁修改全局系统代理影响宿主机其他并发任务。

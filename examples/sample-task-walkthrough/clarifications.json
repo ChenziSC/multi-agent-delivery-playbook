@@ -1,0 +1,31 @@
+{
+  "status": "resolved",
+  "revision": 2,
+  "openHighPriority": 0,
+  "preflightChecks": {
+    "scope_and_entries": {
+      "status": "clarified",
+      "evidence": "Confirmed apps/web/src/pages/orders/index.tsx is the sole list entry; mobile H5 out of scope per user confirmation.",
+      "hasUnresolvedFork": false
+    },
+    "external_dependencies": {
+      "status": "clear",
+      "evidence": "Checked services/order-api/internal/model/order.go: status column already indexed (idx_tenant_status_created_at); no DB migration needed.",
+      "hasUnresolvedFork": false
+    },
+    "testability": {
+      "status": "clear",
+      "evidence": "Preview environments support X-Runtime-Identity; isolated test account qa-admin@example.com has seeded paid/pending/cancelled orders.",
+      "hasUnresolvedFork": false
+    }
+  },
+  "resolvedItems": [
+    {
+      "id": "Q1",
+      "question": "当 URL 中传入非法状态值（如 ?status=unknown）时，前端应静默忽略回退为全部，还是展示空态提示？",
+      "decision": "后端返回 400 INVALID_ORDER_STATUS；前端在解析 URL Query 时过滤非法枚举并展示轻提示，然后请求有效集合。",
+      "decidedBy": "user_owner_alice",
+      "sourceMessageId": "om_msg_clarify_099"
+    }
+  ]
+}

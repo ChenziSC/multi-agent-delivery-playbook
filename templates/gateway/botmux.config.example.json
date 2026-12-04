@@ -1,0 +1,90 @@
+{
+  "gateway": {
+    "provider": "botmux",
+    "im": "feishu",
+    "adminBind": "127.0.0.1:18780",
+    "mediaDir": "/var/lib/multi-agent-delivery/media",
+    "captureDb": "/var/lib/multi-agent-delivery/gateway-capture.sqlite"
+  },
+  "bots": [
+    {
+      "role": "leader",
+      "botId": "bot_leader",
+      "appId": "${FEISHU_LEADER_APP_ID}",
+      "appSecret": "${FEISHU_LEADER_APP_SECRET}",
+      "agentCli": "${AGENT_CLI_REASONING:-claude}",
+      "model": "${MODEL_REASONING:-high-reasoning}",
+      "systemPromptFile": "/var/lib/multi-agent-delivery/prompts/leader.md",
+      "publicReplyEnabled": true,
+      "requireExplicitMention": true
+    },
+    {
+      "role": "architect",
+      "botId": "bot_architect",
+      "appId": "${FEISHU_ARCHITECT_APP_ID}",
+      "appSecret": "${FEISHU_ARCHITECT_APP_SECRET}",
+      "agentCli": "${AGENT_CLI_REASONING:-claude}",
+      "model": "${MODEL_REASONING:-high-reasoning}",
+      "systemPromptFile": "/var/lib/multi-agent-delivery/prompts/architect.md",
+      "publicReplyEnabled": false
+    },
+    {
+      "role": "developer",
+      "botId": "bot_developer",
+      "appId": "${FEISHU_DEVELOPER_APP_ID}",
+      "appSecret": "${FEISHU_DEVELOPER_APP_SECRET}",
+      "agentCli": "${AGENT_CLI_EXECUTION:-codex}",
+      "model": "${MODEL_EXECUTION:-high-throughput-coder}",
+      "systemPromptFile": "/var/lib/multi-agent-delivery/prompts/developer.md",
+      "publicReplyEnabled": false
+    },
+    {
+      "role": "reviewer",
+      "botId": "bot_reviewer",
+      "appId": "${FEISHU_REVIEWER_APP_ID}",
+      "appSecret": "${FEISHU_REVIEWER_APP_SECRET}",
+      "agentCli": "${AGENT_CLI_REASONING:-claude}",
+      "model": "${MODEL_REASONING:-high-reasoning}",
+      "systemPromptFile": "/var/lib/multi-agent-delivery/prompts/reviewer.md",
+      "publicReplyEnabled": false
+    },
+    {
+      "role": "validator",
+      "botId": "bot_validator",
+      "appId": "${FEISHU_VALIDATOR_APP_ID}",
+      "appSecret": "${FEISHU_VALIDATOR_APP_SECRET}",
+      "agentCli": "${AGENT_CLI_EXECUTION:-codex}",
+      "model": "${MODEL_EXECUTION:-multimodal-verifier}",
+      "systemPromptFile": "/var/lib/multi-agent-delivery/prompts/validator.md",
+      "publicReplyEnabled": false
+    },
+    {
+      "role": "incident",
+      "botId": "bot_incident",
+      "appId": "${FEISHU_INCIDENT_APP_ID}",
+      "appSecret": "${FEISHU_INCIDENT_APP_SECRET}",
+      "agentCli": "${AGENT_CLI_REASONING:-claude}",
+      "model": "${MODEL_REASONING:-high-reasoning}",
+      "systemPromptFile": "/var/lib/multi-agent-delivery/prompts/incident.md",
+      "publicReplyEnabled": true,
+      "requireExplicitMention": true
+    }
+  ],
+  "plugins": [
+    {
+      "name": "delivery-control-plane",
+      "script": "./dist/control-plane/server.mjs",
+      "cwd": "/srv/multi-agent-delivery",
+      "env": {
+        "CONTROL_PLANE_PORT": "18790",
+        "DELIVERY_DB_PATH": "/var/lib/multi-agent-delivery/state.sqlite",
+        "DELIVERY_CONFIG_PATH": "/var/lib/multi-agent-delivery/project-config.json"
+      },
+      "healthCheck": {
+        "url": "http://127.0.0.1:18790/healthz",
+        "intervalMs": 5000,
+        "timeoutMs": 2000
+      }
+    }
+  ]
+}

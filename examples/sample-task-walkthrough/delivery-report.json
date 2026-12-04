@@ -1,0 +1,66 @@
+{
+  "summary": "已完成跨前后端两仓的订单列表状态组合筛选需求，经过 2 轮独立代码审查清零缺陷，并在隔离预览环境完成 X-Runtime-Identity 验真与全量 E2E 回归（2/2 通过）。",
+  "changes": [
+    "order-api：GET /api/v1/orders 新增多选 status 查询参数及白名单校验，非法枚举返回 400 INVALID_ORDER_STATUS。",
+    "web-portal：订单列表页接入状态多选筛选器并与 URL Query 双向同步，非法查询参数自动过滤并轻提示。",
+    "测试覆盖：新增 Go 枚举校验单测与 React Query 同步单测，补齐 2 条端到端回归用例。"
+  ],
+  "validation": {
+    "mode": "full",
+    "passedCases": 2,
+    "totalCases": 2,
+    "runtimeIdentityVerified": true,
+    "notes": "web-portal (aaaa...aaaa) 与 order-api (cccc...cccc) 连续 3 次采样全部命中目标 Commit 且 dirty=false。"
+  },
+  "release": {
+    "readyToMerge": true,
+    "nextSteps": [
+      "负责人审阅后端 PR #128 与前端 PR #304 并按先后端、后前端顺序合并发布。",
+      "本任务并发锁已释放，可直接在本群原地发起下一项需求。"
+    ]
+  },
+  "limitations": [
+    "移动端 H5 列表页按澄清结论暂不纳入本次范围。"
+  ],
+  "document": {
+    "documentId": "doc_report_20260601_order_filter",
+    "url": "https://docs.example.com/reports/task-20260601-order-filter",
+    "revision": 1,
+    "snapshot": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  },
+  "links": [
+    { "label": "order-api PR #128", "url": "https://github.com/acme/order-api/pull/128" },
+    { "label": "web-portal PR #304", "url": "https://github.com/acme/web-portal/pull/304" },
+    { "label": "隔离预览地址", "url": "https://preview-task-20260601-order-filter.example.com/orders" }
+  ],
+  "inventory": [
+    {
+      "kind": "repository",
+      "name": "acme/order-api",
+      "location": "feat/task-20260601-order-filter",
+      "status": "pr_ready",
+      "commit": "cccccccccccccccccccccccccccccccccccccccc"
+    },
+    {
+      "kind": "repository",
+      "name": "acme/web-portal",
+      "location": "feat/task-20260601-order-filter",
+      "status": "pr_ready",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "media": [
+    {
+      "type": "image",
+      "title": "多选状态筛选刷新保持效果截图",
+      "path": "evidence/CASE-01-after-reload.png"
+    },
+    {
+      "type": "video",
+      "title": "订单多选筛选完整交互录屏",
+      "path": "evidence/CASE-01-walkthrough.mp4",
+      "cover": "evidence/CASE-01-cover.png",
+      "durationMs": 14200
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "workKey": "work_review_attempt_2",
+  "stage": "review",
+  "outcome": "passed",
+  "summary": "复审通过：order-api 新提交已补齐状态白名单校验、400 INVALID_ORDER_STATUS 返回及对应单测，web-portal URL 同步与非法值过滤逻辑与封存方案完全一致，无遗留 critical/major 问题。",
+  "review": {
+    "reviewedCommits": {
+      "acme/web-portal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "acme/order-api": "cccccccccccccccccccccccccccccccccccccccc"
+    },
+    "findings": []
+  }
+}

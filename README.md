@@ -82,15 +82,28 @@ flowchart TB
 4. [04 · L3 平台治理控制面与人机协同](docs/04-governance-and-collaboration.md) —— 五重并发隔离、显式 `@Leader` 路由、3 维预检澄清、4 道生命周期硬门禁与同群原地接续。
 5. [05 · 6 机器人角色提示词工程设计](docs/05-prompt-architecture.md) —— 物理拆分原则、SSOT 分层编译、异构模型分工与「Prompt 软引导 + 代码硬门禁」双保险。
 6. [06 · L4 运行身份探针与真机验收底座](docs/06-runtime-identity-and-e2e.md) —— Go/Node/SPA 三栈运行身份证明、单槽浏览器文件锁、路由级流量染色与分段录屏。
-7. [07 · 任意业务平台从 0 接入指南](docs/07-onboarding-any-platform.md) —— Phase 1（1–2 天 `commit` 模式冷启动）→ Phase 2（`full` 模式真机闭环）与跨平台高频暗坑。
+7. [07 · 任意业务平台从 0 接入指南](docs/07-onboarding-any-platform.md) —— Phase 1（1–2 天 `commit` 模式冷启动）→ Phase 2（`full` 模式真机闭环）与同机多平台隔离。
+8. [08 · 白板项目接入准备与 Skill 渐进沉淀指南](docs/08-project-readiness-and-skills.md) —— 划清“搭平台 vs 备项目”边界、白板项目体检清单、Skills 三层金字塔与从 0 到 N 的造血飞轮。
 
-### 2. 语言无关协议规范（`specs/`）
+### 2. 白板项目一键启动入口（Starter Kit）
+- **AI 引导式初始化**：[BOOTSTRAP.md](BOOTSTRAP.md) —— 把本仓库与你的白板项目一起交给 Coding Agent，自动体检并生成定制化 `AGENTS.md`、配置、提示词与骨架 Skills。
+- **目标业务仓最小模板**：[templates/target-repo-AGENTS.example.md](templates/target-repo-AGENTS.example.md) —— 30–60 分钟让白板项目达到 Phase 1 准入标准。
+- **端到端全流程黄金样板**：[examples/sample-task-walkthrough/](examples/sample-task-walkthrough/) —— 虚构跨仓需求从初始化、澄清、Review 打回修复到交付报告的完整 JSON 快照。
+
+### 3. 语言无关协议规范（`specs/`）
 - [L1 网关 5 大标准原语契约](specs/gateway-primitives.md)
 - [L2 ↔ L3 10 方法通用 Adapter 契约](specs/adapter-contract.md)
 - [通用运行身份规范 `X-Runtime-Identity`](specs/runtime-identity-spec.md)
 - 5 套标准运行期 JSON Schema：[task-spec](specs/schemas/task-spec.schema.json) · [stage-output](specs/schemas/stage-output.schema.json) · [clarifications](specs/schemas/clarifications.schema.json) · [case-plan](specs/schemas/case-plan.schema.json) · [delivery-report](specs/schemas/delivery-report.schema.json)
 
-### 3. Clean-Room 通用模板与自检工具（`templates/` & `scripts/`）
-- 6 角色 SSOT 提示词模板：[templates/prompts/](templates/prompts/)
-- 多仓项目配置模板：[templates/project-config.example.json](templates/project-config.example.json)
-- 脱敏与合规自检脚本：[scripts/sanitize-check.sh](scripts/sanitize-check.sh)
+### 4. Clean-Room 通用模板、探针代码与可执行脚本（`templates/` & `scripts/`）
+- **脱敏通用 Skills 模板库（9 套）**：[templates/skills/](templates/skills/)（Phase 1 必选 4 套 + Phase 2 进阶 4 套 + 业务孵化母板 1 套）
+- **6 角色 SSOT 提示词模板**：[templates/prompts/](templates/prompts/)
+- **L1 网关与 6 Bot 实例化配置**：[templates/gateway/](templates/gateway/)（最小权限矩阵、低成本模型映射、BotMux/Docker 示例与 `.env.example`）
+- **L3 10 方法 Adapter TypeScript 骨架**：[templates/adapter-skeleton/adapter.ts](templates/adapter-skeleton/adapter.ts)
+- **L4 运行身份探针与 E2E 片段**：[templates/runtime-identity/](templates/runtime-identity/)（Go / Node / Vite SPA）· [templates/e2e/](templates/e2e/)（单槽锁 + 路由染色 + `.env.test.example`）
+- **多仓项目配置模板**：[templates/project-config.example.json](templates/project-config.example.json)
+- **可执行脚本工具链**：
+  - [scripts/sync-role-prompts.mjs](scripts/sync-role-prompts.mjs) —— SSOT 提示词编译与 `--check` 漂移守卫
+  - [scripts/validate-contracts.mjs](scripts/validate-contracts.mjs) —— 运行期 6 类 JSON 契约离线校验器
+  - [scripts/sanitize-check.sh](scripts/sanitize-check.sh) —— Clean-Room 脱敏、JSON 语法与相对链接自检脚本

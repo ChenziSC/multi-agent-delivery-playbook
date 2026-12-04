@@ -1,0 +1,41 @@
+# Reference Docker Compose layout separating L1 Gateway and L2/L3 Control Plane
+# Adapt image names/build contexts to your actual gateway (e.g. deepcoldy/botmux) and adapter repo.
+
+services:
+  gateway:
+    image: node:22-bookworm-slim
+    container_name: delivery-l1-gateway
+    working_dir: /srv/gateway
+    env_file:
+      - .env
+    volumes:
+      - ./gateway-app:/srv/gateway:ro
+      - delivery-state:/var/lib/multi-agent-delivery
+    ports:
+      - "127.0.0.1:${GATEWAY_ADMIN_PORT:-18780}:18780"
+    command: ["node", "dist/gateway.mjs", "--config", "/var/lib/multi-agent-delivery/botmux.config.json"]
+    restart: unless-stopped
+
+  control-plane:
+    image: node:22-bookworm-slim
+    container_name: delivery-l2-l3-control-plane
+    working_dir: /srv/control-plane
+    env_file:
+      - .env
+    volumes:
+      - ./control-plane-app:/srv/control-plane:ro
+      - delivery-state:/var/lib/multi-agent-delivery
+    ports:
+      - "127.0.0.1:${CONTROL_PLANE_PORT:-18790}:18790"
+    depends_on:
+      - gateway
+    command: ["node", "dist/server.mjs"]
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:18790/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  delivery-state:
