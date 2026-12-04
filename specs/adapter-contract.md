@@ -120,6 +120,16 @@ export interface DeliveryAdapter {
   ): Promise<PreviewReadinessResult>;
 
   /**
+   * [方法 9.5 · 可选] 同 revision 验证返工后的 Fail-Closed 增量复验规划器
+   * 要求：基于真实 git diff(prevSha..currSha)、高危共享路径熔断表、CasePlan.scopePaths
+   * 与独立 Reviewer 的 revalidationImpact，输出 { mode: 'scoped' | 'full', requiredCaseIds, carriedForwardCaseIds, reason }。
+   */
+  planRevalidation?(
+    task: TaskSpec,
+    previousValidationBaseline: ValidationBaseline,
+  ): Promise<RevalidationPlan>;
+
+  /**
    * [方法 10] 发布最终交付报告（云文档 / PR Summary / 群卡片）并执行“发布后回读”校验
    * 要求：必须先校验产物清单与媒体上限，写入外部文档后回读内容完整性，返回持久 URL 与版本号。
    */

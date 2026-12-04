@@ -44,6 +44,11 @@
             "minLength": 1,
             "description": "Logical execution group (e.g. 'smoke', 'critical-path', 'edge-cases')."
           },
+          "scopePaths": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "description": "Optional repository directory/glob prefixes covered by this case, used by scoped re-validation after bugfix repairs."
+          },
           "preconditions": {
             "type": "array",
             "items": { "type": "string", "minLength": 1 }
@@ -93,7 +98,21 @@
           },
           "status": {
             "type": "string",
-            "enum": ["passed", "failed", "blocked"]
+            "enum": ["passed", "carried_forward", "failed", "blocked"]
+          },
+          "carriedFrom": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["workKey", "sourceDigest"],
+            "description": "Required when status === 'carried_forward'; proves provenance to a previously verified pass within the same revision and casePlanDigest.",
+            "properties": {
+              "workKey": { "type": "string", "minLength": 1 },
+              "sourceDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "deploymentRuns": {
+                "type": "object",
+                "additionalProperties": { "type": "string", "minLength": 1 }
+              }
+            }
           },
           "assertions": {
             "type": "array",

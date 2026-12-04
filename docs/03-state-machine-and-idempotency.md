@@ -134,4 +134,39 @@ L2 内核通过确定性函数 `sourcesDigest(sources)` 从数学上锁死这一
 - **Deployment 回执** 必须与同一 `sourceDigest` 绑定；
 - **Validation 结果** 必须同时绑定同一 `sourceDigest`、`CasePlanDigest` 以及全部 `deploymentRuns`。
 
-只要任意一个仓库的 Commit SHA 发生变化，旧的审查结论、旧部署与旧验收结果全部自动作废，必须重新走完闭环。
+只要任意一个仓库的 Commit SHA 发生变化，旧的审查结论默认自动作废，必须重新经过独立 Review 闭环。
+
+---
+
+## 4. 受控复用机制：同 Commit 部署复用与返工增量复验（`carried_forward`）
+
+> **解决的核心效率痛点**：在真实复杂需求里，验证阶段发现 1 个局部 Bug 返工修复后，或升 `revision` 仅调整文档/用例口径但代码 0 改动时，如果每次都盲目重跑 20 分钟部署流水线和全部 E2E 用例，会造成巨大的时间与 Token 浪费。但**绝不能以牺牲防回归底线或篡改证据链为代价**。
+
+系统将“降耗复用”解耦为两层正交且 Fail-Closed 的确定性机制：
+
+### 4.1 部署层：单目标同 Commit 既有 Run 实时探活复用（跨 `revision` & 多仓局部返工通用）
+
+- **粒度纠偏**：部署幂等键应绑定在**单目标粒度 `(taskId, targetId, targetCommit)`**，而不是绑定 `revision` 或全仓合并的 `sourcesDigest`；
+- **复用条件**：触发新部署流水线前，先查询该隔离目标环境是否已存在 `status === 'succeeded'` 且精确匹配 `(spaceName, profile, repository, commit, environment)` 的既有 Run，并对其执行**当下实时探活（如 `--refresh-readiness` + `X-Runtime-Identity` 五要素验真）**：
+  - 实时就绪 → 直接复用该 `runId`（省去 15–30 分钟构建部署，且保留完整的 `facts.deployment` 证据链）；
+  - 实例异常/漂移 → 自动回退触发新部署。
+- **兼容性**：天然同时覆盖「**升 `revision` 后开发 0 代码改动**」与「**多仓任务返工只改了其中一个仓**」两类场景，同时与“方案期把全程零改动仓移出 `targets`”保持正交互补。
+
+### 4.2 验收层：同 `revision` 返工增量复验（`carried_forward` 诚实继承）
+
+```mermaid
+flowchart LR
+    V1["第 1 轮 Validation 失败<br/>保留轻量 previousValidation 引用"] --> D["Developer 局部修复"]
+    D --> R["独立 Reviewer 增量复审<br/>看 git diff prev..curr<br/>输出 revalidationImpact"]
+    R --> PLAN["L3 确定性计算 revalidation 计划"]
+    PLAN -->|"命中公共高危路径 / Reviewer判full"| FULL["自动熔断回全量复验"]
+    PLAN -->|"影响面清晰收敛"| SCOPED["增量复验 (mode=scoped)<br/>required = 上轮未过 ∪ scopePaths命中 ∪ Reviewer圈定<br/>其余自动 carried_forward"]
+```
+
+1. **轻量快照防膨胀**：验证失败退回开发时，L2 将上一轮通过的用例证据归集为不可变文件 `validation-baseline.json`，在 `tasks.data` 中只存 ~300 字节的引用指针（严守 50 KB 上限），并在中间穿插 Review 打回时继续透传保留；
+2. **三层 Fail-Closed 划界（绝不让 Developer 自己缩范围）**：
+   - **必测保底**：上一轮所有未通过（`failed` / `blocked` / `not_run`）的 Case 必重跑；
+   - **高危公共路径自动熔断**：一旦 `git diff <prevSha>..<currSha>` 命中项目配置的公共底座/共享配置/协议文件（如共享组件库、公共中间件、锁文件、IDL Schema），**代码强制降级为 `mode: "full"` 全量复验**；
+   - **独立 Reviewer 交叉圈定**：独立 Reviewer 复审修复 Diff 时同步输出 `revalidationImpact: { mode: "scoped" | "full", affectedCaseIds, reason }`，与 `CasePlan` 的可选 `scopePaths` 取并集，缺失即 Fail-Closed 走全量；
+3. **诚实继承语义（`carried_forward`）**：L2 门禁严禁把旧版本证据伪造成新版本的 `passed`，而是显式标记为 `status: "carried_forward"`，并附带 `carriedFrom: { workKey, sourceDigest, deploymentRuns }`，由代码硬校验其不在 `requiredCaseIds` 内、与上一轮真实通过记录完全匹配、且原证据文件仍通过 SHA-256 `readEvidence()` 核验；
+4. **跨 `revision` 防口径漂移边界**：一旦用户触发 `revise()` 升级 `revision`（意味着需求或验收口径可能改变），`facts.previousValidation` 自动清空，验证默认回到全量，避免“旧口径下通过的代码在新口径下误放行”。

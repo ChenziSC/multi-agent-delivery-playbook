@@ -24,10 +24,11 @@ description: 通过单槽浏览器文件锁与请求级流量染色，在真实�
 1. 申请独占文件锁（含 PID 存活检测与租约过期回收，防止上一次崩溃留下死锁）。
 2. 检查持久化 Profile 的测试账号登录态：若页面重定向至登录页且无法通过测试账号静默恢复，立即返回 `outcome: "blocked"`, `blocker.kind: "auth"`，严禁跳过登录或伪造通过。
 
-### 第 2 步：逐条执行封存 `case-plan.json`
-1. 对每条 `CASE-xx` 按顺序执行 `preconditions` → `steps` → 客观断言；
-2. **禁止跳测谎报**：若某条 Case 未执行，状态只能记录为 `blocked` / `not_run`，绝不能标为 `passed`；
-3. 为关键成功态与所有失败现场保存独立命名截图（如 `CASE-01-step2-pass.png`），并收集对应控制台报错与关键 API 响应状态。
+### 第 2 步：逐条执行封存 `case-plan.json`（支持同 `revision` 返工增量复验）
+1. 若 `input.json` 携带 `revalidation.mode === "scoped"`，仅对 `revalidation.requiredCaseIds` 执行真实交互与断言；其余 `carriedForwardCaseIds` 无需重跑，由归集脚本自动回填为 `status: "carried_forward"`（带 `carriedFrom` 溯源与原 SHA-256 证据校验）。
+2. 对每条必测 `CASE-xx` 按顺序执行 `preconditions` → `steps` → 客观断言；
+3. **禁止跳测谎报**：若某条必测 Case 未执行，状态只能记录为 `blocked` / `not_run`，绝不能标为 `passed` 或私自伪造 `carried_forward`；
+4. 为关键成功态与所有失败现场保存独立命名截图（如 `CASE-01-step2-pass.png`），并收集对应控制台报错与关键 API 响应状态。
 
 ### 第 3 步：验收通过后录制精简分段视频
 1. 仅对核心用户路径录制干净的成功态分段视频（使用 `ffmpeg` 转码并校验帧率与时长，设置 300 秒硬超时防卡死）；

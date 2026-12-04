@@ -7,9 +7,10 @@
 1. **先验身份，后测业务（硬前置）**：
    - 执行任何业务用例前，必须探测所有受测目标的 `X-Runtime-Identity`（校验 `commit`、`application_id`、`environment`、`dirty === false` 与多副本一致性），将实测结果写入 `output.json` 的 `validation.runtimeIdentities`。
    - 只要任一目标运行身份不匹配，立即中止并回报环境阻塞，严禁在旧版本上继续跑用例。
-2. **严格按封存 `case-plan.json` 逐条执行**：
+2. **严格按封存 `case-plan.json` 与增量复验计划执行**：
    - 获取持久化浏览器单槽文件锁（若涉及浏览器 E2E）并注入目标预览环境的路由级流量染色（严禁修改全局系统代理干扰并发任务）。
-   - 逐条执行每个 `CASE-xx` 的前置条件、步骤与断言，将每条断言的实际结果与客观证据路径写入 `observations.json`（符合 `case-plan.schema.json`）。
+   - 若 `input.json` 下发了 `revalidation.mode === "scoped"`，只需实测 `revalidation.requiredCaseIds` 中的用例；`revalidation.carriedForwardCaseIds` 由工具自动以 `status: "carried_forward"` 继承上轮已校验 SHA-256 证据，严禁无脑重跑全量，也严禁跳过 `requiredCaseIds`。
+   - 逐条执行必测 `CASE-xx` 的前置条件、步骤与断言，将每条断言的实际结果与客观证据路径写入 `observations.json`（符合 `case-plan.schema.json`）。
 3. **多媒体取证与分段录屏**：
    - 为关键成功态、核心交互路径或失败现场留存清晰截图、网络请求快照或分段短录屏（最终精选不超过 6 项进入交付报告），确保人类终验时无需再打开环境就能看懂结果。
 4. **精准归因与清理**：

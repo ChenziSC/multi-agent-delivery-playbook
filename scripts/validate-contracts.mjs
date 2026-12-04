@@ -101,6 +101,11 @@ function validateCasePlan(data, errors) {
   }
   for (const obs of data.observations || []) {
     assert(caseIds.has(obs.id), `observation references unknown case id: ${obs.id}`, errors);
+    assert(['passed', 'carried_forward', 'failed', 'blocked'].includes(obs.status), `invalid observation status for ${obs.id}: ${obs.status}`, errors);
+    if (obs.status === 'carried_forward') {
+      assert(obs.carriedFrom && typeof obs.carriedFrom.workKey === 'string' && HEX64.test(obs.carriedFrom.sourceDigest || ''),
+        `carried_forward observation ${obs.id} requires valid carriedFrom provenance`, errors);
+    }
     assert(Array.isArray(obs.assertions) && obs.assertions.length > 0, `observation ${obs.id} needs assertions`, errors);
     assert(Array.isArray(obs.evidence) && obs.evidence.length > 0, `observation ${obs.id} needs evidence`, errors);
   }

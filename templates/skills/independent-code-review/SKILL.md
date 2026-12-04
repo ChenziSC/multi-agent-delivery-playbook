@@ -29,8 +29,9 @@ description: 在物理隔离的只读会话中，对照封存技术方案与真�
 5. **测试实效性**：新增单测是否真正覆盖核心路径与失败分支？警惕“全 Mock 断言、永真断言或删旧断言凑绿”。
 6. **项目专属红线**：逐条核对本仓库 `AGENTS.md` 与上方项目定制红线。
 
-### 第 3 步：复审回流检查（如非首轮 Review）
+### 第 3 步：复审回流检查与增量复验影响面划定（如非首轮 Review）
 - 逐一对照上一轮的 `critical`/`major` Findings，确认每一项都已在当前 Commit 根治，且修复未引入新回归。
+- 若本轮为验证返工后的修复复审（`input.json` 存在 `previousValidation`），重点对照 `git diff <prevSha>..<currSha>` 并在通过时输出 `revalidationImpact`（`{ mode: "scoped" | "full", affectedCaseIds?, reason }`），供 L3 叠加高危路径熔断规则计算下一轮增量复验集合。
 
 ### 第 4 步：分级判定与输出
 | 级别 | 定义 | 是否阻断通过 |
