@@ -23,6 +23,7 @@ import { createReferenceAdapter } from '../src/adapter.mjs';
 import { createControlPlaneServer } from '../src/server.mjs';
 
 const CP_URL = (process.env.CONTROL_PLANE_URL ?? 'http://127.0.0.1:18790').replace(/\/+$/, '');
+const CP_TOKEN = process.env.CONTROL_PLANE_TOKEN ?? '';
 
 async function saveFile(root, relPath, value) {
   const full = join(root, relPath);
@@ -33,9 +34,12 @@ async function saveFile(root, relPath, value) {
 }
 
 async function api(method, path, body) {
+  const headers = {};
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  if (CP_TOKEN) headers.authorization = `Bearer ${CP_TOKEN}`;
   const res = await fetch(`${CP_URL}${path}`, {
     method,
-    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+    headers: Object.keys(headers).length > 0 ? headers : undefined,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();

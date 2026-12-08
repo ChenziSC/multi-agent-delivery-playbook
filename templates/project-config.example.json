@@ -1,6 +1,8 @@
 {
   "$schema": "https://example.org/multi-agent-delivery-playbook/schemas/project-config.example.json",
   "platformId": "acme-saas-github-feishu",
+  "envPattern": "^preview-[a-z0-9-]+$",
+  "allowedTargets": ["web-portal", "order-api"],
   "description": "Clean-Room example configuration for a multi-repo web + API product using GitHub, open-source BotMux (Feishu/WeCom), Vercel Preview, and Docker Compose.",
   "gateway": {
     "provider": "botmux",
@@ -19,6 +21,8 @@
   "repositories": [
     {
       "id": "acme/web-portal",
+      "targetId": "web-portal",
+      "localPath": "/srv/repos/web-portal",
       "gitUrl": "git@github.com:acme/web-portal.git",
       "defaultBranch": "main",
       "stack": "react-spa",
@@ -36,6 +40,8 @@
     },
     {
       "id": "acme/order-api",
+      "targetId": "order-api",
+      "localPath": "/srv/repos/order-api",
       "gitUrl": "git@github.com:acme/order-api.git",
       "defaultBranch": "main",
       "stack": "go-http",

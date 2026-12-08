@@ -14,6 +14,7 @@ export const workKey = task => `${task.id}:${task.revision}:${task.sequence}:${t
 /**
  * Durable SQLite WAL 3-table state store (tasks, work, operations).
  * Enforces 50 KB task snapshot ceiling, single-consume work transitions,
+ * dispatched_at timestamps for stall watchdogs, recoverable human resume budgets,
  * split retry/repair recovery budgets, and idempotent external write ledgers.
  */
 export class DeliveryStore {
@@ -36,7 +37,8 @@ export class DeliveryStore {
         request TEXT NOT NULL,
         receipt TEXT,
         result TEXT,
-        consumed INTEGER NOT NULL DEFAULT 0
+        consumed INTEGER NOT NULL DEFAULT 0,
+        dispatched_at INTEGER
       );
       CREATE TABLE IF NOT EXISTS operations (
         task_id TEXT NOT NULL REFERENCES tasks(id),
@@ -47,6 +49,12 @@ export class DeliveryStore {
         PRIMARY KEY(task_id, key)
       );
     `);
+    // Safe forward migration for existing DBs created before dispatched_at existed
+    try {
+      this.#db.exec('ALTER TABLE work ADD COLUMN dispatched_at INTEGER');
+    } catch {
+      // Column already exists
+    }
   }
 
   close() {
@@ -95,6 +103,7 @@ export class DeliveryStore {
           receipt: decode(row.receipt),
           result: decode(row.result),
           consumed: !!row.consumed,
+          dispatchedAt: row.dispatched_at ?? null,
         }
       : null;
   }
@@ -139,12 +148,14 @@ export class DeliveryStore {
     });
   }
 
-  receipt(key, receipt) {
+  receipt(key, receipt, dispatchedAt = Date.now()) {
     return this.#tx(() => {
       const work = this.work(key);
       check(work && receipt?.sessionId && receipt.triggerId, 'execution_identity_required');
       check(!work.receipt || encode(work.receipt) === encode(receipt), 'execution_identity_changed');
-      this.#db.prepare('UPDATE work SET receipt = ? WHERE key = ?').run(encode(receipt), key);
+      this.#db
+        .prepare('UPDATE work SET receipt = ?, dispatched_at = COALESCE(dispatched_at, ?) WHERE key = ?')
+        .run(encode(receipt), dispatchedAt, key);
       return this.work(key);
     });
   }
@@ -155,6 +166,13 @@ export class DeliveryStore {
       check(work && ref?.path && /^[a-f0-9]{64}$/.test(ref.sha256), 'result_reference_required');
       check(!work.result || encode(work.result) === encode(ref), 'work_result_changed');
       this.#db.prepare('UPDATE work SET result = ? WHERE key = ?').run(encode(ref), key);
+      return this.work(key);
+    });
+  }
+
+  consumeWork(key) {
+    return this.#tx(() => {
+      this.#db.prepare('UPDATE work SET consumed = 1 WHERE key = ?').run(key);
       return this.work(key);
     });
   }
@@ -243,8 +261,19 @@ export class DeliveryStore {
       if (action === 'resume') {
         check(task.status === 'paused', 'task_is_not_paused');
         const next = { ...task, status: 'active', pauseOrigin: null, issue: null, lastWork: null };
-        // Explicit human resume unlocks a dispatch_unknown work item with a fresh sequence key.
-        if (task.issue === 'dispatch_unknown' && task.currentWork) {
+        // P0-3: Explicit human resume extends exhausted turn budgets and resets current-stage recovery limits
+        if (task.issue === 'turn_budget_exhausted') {
+          next.spec = { ...task.spec, maxTurns: Math.max(task.spec.maxTurns ?? 40, task.sequence) + 10 };
+        }
+        if (task.issue?.startsWith('recovery_limit:') && task.recoveries) {
+          next.recoveries = {
+            ...task.recoveries,
+            [`retry:${task.stage}`]: 0,
+            [`repair:${task.stage}`]: 0,
+          };
+        }
+        // Explicit human resume unlocks dispatch_unknown or stage_timeout work items with a fresh sequence key
+        if ((task.issue === 'dispatch_unknown' || task.issue?.startsWith('stage_timeout:')) && task.currentWork) {
           const work = this.work(task.currentWork);
           if (work && !work.consumed) {
             this.#db.prepare('UPDATE work SET consumed = 1 WHERE key = ?').run(work.key);
@@ -267,9 +296,15 @@ export class DeliveryStore {
       const task = this.task(id);
       check(task && !['completed', 'cancelled'].includes(task.status), 'task_is_terminal');
       check(spec.id === id && spec.mode === task.spec.mode && spec.platformId === task.spec.platformId, 'task_identity_changed');
+      if (task.currentWork) {
+        this.#db.prepare('UPDATE work SET consumed = 1 WHERE key = ?').run(task.currentWork);
+      }
+      // P0-1: Always restore active status on revision so the new revision runs immediately!
       return this.#save({
         ...task,
         spec,
+        status: 'active',
+        pauseOrigin: null,
         revision: task.revision + 1,
         sequence: 0,
         stage: 'architecture',

@@ -133,5 +133,6 @@ flowchart TB
   - [scripts/worktree-lifecycle.sh](scripts/worktree-lifecycle.sh) —— 隔离 Worktree 准备与同分支锁安全 detach 解锁
   - [scripts/server-browser-slot.sh](scripts/server-browser-slot.sh) / [scripts/record-cdp-session.mjs](scripts/record-cdp-session.mjs) —— 持久化 Xpra+Chrome 槽位启停/看门狗与零依赖 CDP 抽帧 + ≤30MB 300s 硬超时录屏转码
   - [scripts/check-red-baseline.mjs](scripts/check-red-baseline.mjs) —— 存量红用例基线差异与过期守卫（零新增回归门禁）
+  - [scripts/gc-archived-tasks.sh](scripts/gc-archived-tasks.sh) —— 终态任务重型 Worktree/构建产物垃圾回收（完整保留不可变 `evidence/` 审计链）
   - [scripts/validate-contracts.mjs](scripts/validate-contracts.mjs) —— 复用 `reference-runtime/src/evidence.mjs` 的离线契约校验器
   - [scripts/sanitize-check.sh](scripts/sanitize-check.sh) —— Clean-Room 脱敏、JSON 语法与相对链接自检脚本

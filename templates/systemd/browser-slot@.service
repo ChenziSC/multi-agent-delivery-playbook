@@ -5,8 +5,11 @@ After=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h/multi-agent-delivery-playbook
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="SLOT_DISABLE_EXTENSIONS=true"
 EnvironmentFile=%h/.config/multi-agent-delivery/%i.env
-ExecStart=/usr/bin/env bash %h/multi-agent-delivery-playbook/scripts/server-browser-slot.sh start --slot %i --display ${SLOT_DISPLAY} --cdp-port ${SLOT_CDP_PORT} --xpra-port ${SLOT_XPRA_PORT} --profile-dir ${SLOT_PROFILE_DIR}
+ExecStart=/usr/bin/env bash %h/multi-agent-delivery-playbook/scripts/server-browser-slot.sh start --slot %i --display ${SLOT_DISPLAY} --cdp-port ${SLOT_CDP_PORT} --xpra-port ${SLOT_XPRA_PORT} --profile-dir ${SLOT_PROFILE_DIR} --disable-extensions ${SLOT_DISABLE_EXTENSIONS}
+ExecStop=/usr/bin/env bash %h/multi-agent-delivery-playbook/scripts/server-browser-slot.sh stop --slot %i --display ${SLOT_DISPLAY} --cdp-port ${SLOT_CDP_PORT}
 Restart=always
 RestartSec=5
 

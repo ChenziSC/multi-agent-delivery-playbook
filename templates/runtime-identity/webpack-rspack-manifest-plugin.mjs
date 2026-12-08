@@ -43,9 +43,18 @@ export class RuntimeIdentityManifestPlugin {
       const hook = compilation.hooks.processAssets;
       if (!hook) return;
 
-      hook.tap({ name: pluginName, stage }, () => {
+      hook.tap({ name: pluginName, stage }, assets => {
         const { commit, dirty } = readGitMeta();
-        const artifactId = `art_${crypto.createHash('sha256').update(`${applicationId}:${commit}:${Date.now()}`).digest('hex').slice(0, 12)}`;
+        // Deterministic artifact_id derived from sorted emitted asset contents (reproducible across builds!)
+        const hasher = crypto.createHash('sha256');
+        hasher.update(`${applicationId}:${commit}`);
+        for (const assetName of Object.keys(assets ?? {}).sort()) {
+          if (assetName === filename) continue;
+          const src = assets[assetName]?.source?.();
+          hasher.update(`\0${assetName}\0`);
+          if (src) hasher.update(typeof src === 'string' || Buffer.isBuffer(src) ? src : String(src));
+        }
+        const artifactId = `art_${hasher.digest('hex').slice(0, 12)}`;
         const manifest = {
           schema_version: '1.0',
           host: {

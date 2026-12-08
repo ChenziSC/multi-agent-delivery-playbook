@@ -2,17 +2,18 @@
 /**
  * Brownfield Known-Red Test Baseline Diff Checker (zero external dependencies)
  *
- * Enforces "zero NEW regressions" while forbidding expired or unowned baseline entries:
+ * Enforces "zero NEW regressions" while forbidding invalid or expired baseline entries:
  *   node scripts/check-red-baseline.mjs \
  *     --baseline ./known-red-baseline.json \
  *     --failures ./current-failures.json \
  *     [--today 2026-06-01]
- *
- * `current-failures.json` format: `["pkg/a.test.ts::should parse", ...]` or `{ "failedTests": [...] }`.
  */
 
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function parseArgs(argv) {
   const args = {};
@@ -26,12 +27,15 @@ function parseArgs(argv) {
 }
 
 export function evaluateRedBaseline({ baseline, failedTests, today = new Date().toISOString().slice(0, 10) }) {
+  if (!ISO_DATE.test(today)) {
+    throw new Error(`Invalid today date format (expected YYYY-MM-DD): ${today}`);
+  }
   const activeKnown = new Map();
   const expiredEntries = [];
 
   for (const entry of baseline?.entries ?? []) {
-    if (!entry.testId || !entry.expiresOn || !entry.ticket) {
-      throw new Error(`Invalid baseline entry: ${JSON.stringify(entry)}`);
+    if (!entry.testId || !entry.expiresOn || !entry.ticket || !ISO_DATE.test(entry.expiresOn)) {
+      throw new Error(`Invalid baseline entry (requires testId, ticket, and YYYY-MM-DD expiresOn): ${JSON.stringify(entry)}`);
     }
     if (entry.expiresOn < today) {
       expiredEntries.push(entry);
@@ -77,7 +81,7 @@ async function main() {
   if (!result.ok) process.exitCode = 1;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   main().catch(err => {
     console.error(err.message);
     process.exitCode = 1;

@@ -71,10 +71,13 @@ async function runCapture(flags) {
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   let cmdId = 0;
   let frameIndex = 0;
+  let fallbackCmdId = -1;
+  const pendingWrites = new Set();
 
   const sendCdp = (method, params = {}) => {
     cmdId += 1;
     ws.send(JSON.stringify({ id: cmdId, method, params }));
+    return cmdId;
   };
 
   await new Promise((resolveDone, rejectDone) => {
@@ -82,6 +85,8 @@ async function runCapture(flags) {
     ws.addEventListener('error', err => rejectDone(new Error(`CDP WebSocket error: ${err.message || err}`)));
     ws.addEventListener('open', () => {
       sendCdp('Page.enable');
+      // Capture an immediate baseline screenshot so static pages with 0 repaints still yield >= 1 valid frame
+      fallbackCmdId = sendCdp('Page.captureScreenshot', { format: 'png' });
       sendCdp('Page.startScreencast', { format: 'png', everyNthFrame: 1, maxWidth: 1440, maxHeight: 900 });
       stopTimer = setTimeout(() => {
         try {
@@ -93,14 +98,23 @@ async function runCapture(flags) {
         resolveDone();
       }, durationSec * 1000);
     });
-    ws.addEventListener('message', async ev => {
+    ws.addEventListener('message', ev => {
       try {
         const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : ev.data.toString());
-        if (msg.method === 'Page.screencastFrame' && msg.params?.data) {
+        const b64 =
+          msg.method === 'Page.screencastFrame'
+            ? msg.params?.data
+            : msg.id === fallbackCmdId
+              ? msg.result?.data
+              : null;
+        if (b64) {
           frameIndex += 1;
           const file = join(framesDir, `frame-${String(frameIndex).padStart(4, '0')}.png`);
-          await writeFile(file, Buffer.from(msg.params.data, 'base64'));
-          sendCdp('Page.screencastFrameAck', { sessionId: msg.params.sessionId });
+          const p = writeFile(file, Buffer.from(b64, 'base64')).finally(() => pendingWrites.delete(p));
+          pendingWrites.add(p);
+          if (msg.method === 'Page.screencastFrame' && msg.params?.sessionId !== undefined) {
+            sendCdp('Page.screencastFrameAck', { sessionId: msg.params.sessionId });
+          }
         }
       } catch {
         // ignore individual frame parse issues
@@ -111,6 +125,9 @@ async function runCapture(flags) {
       resolveDone();
     });
   });
+
+  // P1-6: Wait for all in-flight PNG writes to flush before calling ffmpeg!
+  await Promise.all([...pendingWrites]);
 
   if (frameIndex === 0) throw new Error('No screencast frames captured from CDP target');
   if (flags.out) {

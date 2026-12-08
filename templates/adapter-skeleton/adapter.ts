@@ -178,7 +178,15 @@ export function createStarterAdapter(config: {
       if (task.stage === 'development' && Array.isArray(task.spec.workspaces)) {
         const workspaceRoot = path.resolve(task.spec.root, 'workspace');
         await fs.mkdir(workspaceRoot, { recursive: true });
+        const realRoot = await fs.realpath(workspaceRoot);
         for (const ws of task.spec.workspaces) {
+          const resolved = path.resolve(ws.path);
+          const parentReal = await fs.realpath(path.dirname(resolved)).catch(() => path.dirname(resolved));
+          const canonical = path.join(parentReal, path.basename(resolved));
+          const rel = path.relative(realRoot, canonical);
+          if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+            throw new Error(`workspace_path_escape:${ws.path}`);
+          }
           const repoDir = config.repoLocalPaths[ws.repository];
           if (!repoDir) throw new Error(`unknown_repository:${ws.repository}`);
           try {

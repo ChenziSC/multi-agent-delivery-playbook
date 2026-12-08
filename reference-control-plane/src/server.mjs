@@ -1,7 +1,8 @@
 import { createServer } from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { URL } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL, URL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { DeliveryRuntime, digest, ErrorDebouncer, TaskQueue } from '../../reference-runtime/src/index.mjs';
 import { AdmissionError, validateAdmission } from './admission.mjs';
@@ -11,8 +12,19 @@ import { routeLeaderEvent, runTerminalSessionCleanup } from './leader-router.mjs
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB safety limit
 
+function safeFileToken(raw) {
+  return String(raw ?? 'evt').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64) || 'evt';
+}
+
+function timingSafeBearerMatch(header, expectedToken) {
+  const actual = Buffer.from(String(header ?? ''), 'utf8');
+  const expected = Buffer.from(`Bearer ${expectedToken}`, 'utf8');
+  if (actual.length !== expected.length) return false;
+  return timingSafeEqual(actual, expected);
+}
+
 function readJsonBody(req) {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolveBody, rejectBody) => {
     const chunks = [];
     let total = 0;
     let overflowed = false;
@@ -23,22 +35,22 @@ function readJsonBody(req) {
         req.destroy();
         const err = new Error('request_body_too_large');
         err.status = 413;
-        return reject(err);
+        return rejectBody(err);
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
       if (overflowed) return;
-      if (chunks.length === 0) return resolve({});
+      if (chunks.length === 0) return resolveBody({});
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        resolveBody(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       } catch (err) {
         err.status = 400;
-        reject(err);
+        rejectBody(err);
       }
     });
     req.on('error', err => {
-      if (!overflowed) reject(err);
+      if (!overflowed) rejectBody(err);
     });
   });
 }
@@ -50,6 +62,20 @@ function sendJson(res, status, data) {
     'content-length': Buffer.byteLength(payload),
   });
   res.end(payload);
+}
+
+function formatBlockerMessage(task) {
+  const b = task.facts?.lastBlocker;
+  if (!b) return '';
+  const lines = [`\n\n> **阻塞原因**：${b.summary}`, `> **下一步动作**：${b.nextAction}`];
+  if (Array.isArray(b.batch) && b.batch.length > 0) {
+    lines.push('\n**请一次性确认以下待决项（直接 `@Leader` 回复即可自动唤醒继续）**：');
+    for (const q of b.batch) {
+      const opts = Array.isArray(q.options) && q.options.length > 0 ? `（选项：${q.options.join(' / ')}）` : '';
+      lines.push(`- **${q.id}**：${q.question}${opts} — 推荐：${q.recommendation}`);
+    }
+  }
+  return lines.join('\n');
 }
 
 class ControlPlaneStateStore {
@@ -119,8 +145,8 @@ async function saveEvidenceFile(taskRoot, relPath, content) {
  * Runnable L3 Reference Control Plane Server:
  * - Wires L2 DeliveryRuntime + TaskQueue + ErrorDebouncer + 5-fold Admission + Full 4-way @Leader Router
  * - Persists capture cursor & notification state in SQLite (survives process restarts cleanly)
- * - Enforces optional Bearer token auth (`authToken`) & 1 MiB body limit
- * - Lock-safe `tickAll()` without TaskQueue re-entrancy deadlock
+ * - Broadcasts structured `blocker.batch` clarification prompts & wakes Architect on owner reply
+ * - Prevents poison-pill resume loops, uses `timingSafeEqual` auth, sanitizes file tokens, emits structured JSON logs
  */
 export function createControlPlaneServer({
   database = ':memory:',
@@ -130,76 +156,126 @@ export function createControlPlaneServer({
   tickIntervalMs = 0,
   continuationCloseDelayMs = 1500,
   authToken = '',
+  stageTimeouts = undefined,
+  logger = null,
 }) {
-  const runtime = new DeliveryRuntime({ database, gateway, adapter });
+  const runtime = new DeliveryRuntime({
+    database,
+    gateway,
+    adapter,
+    ...(stageTimeouts ? { stageTimeouts } : {}),
+  });
   const cpStore = new ControlPlaneStateStore(database);
   const queue = new TaskQueue();
   const debouncer = new ErrorDebouncer({ threshold: 2 });
   let tickTimer = null;
 
+  const emitLog = (level, event, fields = {}) => {
+    const entry = { ts: new Date().toISOString(), level, event, ...fields };
+    if (typeof logger === 'function') logger(entry);
+  };
+
   async function notifyTransitionIfChanged(task) {
-    const key = `${task.status}:${task.stage ?? 'done'}:${task.issue ?? ''}`;
+    const key = `${task.revision}:${task.status}:${task.stage ?? 'done'}:${task.issue ?? ''}`;
     if (cpStore.getLastState(task.id) === key) return;
     cpStore.setLastState(task.id, key);
+    emitLog('info', 'task_transition', { taskId: task.id, revision: task.revision, status: task.status, stage: task.stage, issue: task.issue ?? null });
     if (typeof gateway.sendMessage !== 'function') return;
     try {
+      const blockerText = task.status === 'paused' ? formatBlockerMessage(task) : '';
       await gateway.sendMessage({
         idempotencyKey: `status:${task.id}:${task.revision}:${task.sequence}:${key}`,
         botId: task.spec.roles?.leader?.botId ?? 'bot_leader',
         channelId: task.spec.destination,
         format: 'markdown',
-        content: `[${task.id}] status=${task.status} stage=${task.stage ?? 'done'}${task.issue ? ` issue=${task.issue}` : ''}`,
+        content: `[${task.id}] status=${task.status} stage=${task.stage ?? 'done'}${task.issue ? ` issue=${task.issue}` : ''}${blockerText}`,
       });
     } catch {
       // Non-fatal status broadcast failure; never corrupt L2 state
     }
   }
 
-  async function pollAndRouteLeaderCapture(task) {
-    const cap = cpStore.getCapture(task.id);
+  async function pollAndRouteLeaderCapture(initialTask) {
+    const cap = cpStore.getCapture(initialTask.id);
     if (!cap || cap.cleaned || typeof gateway.pollCapture !== 'function') return;
     const polled = await gateway.pollCapture(cap.captureId, cap.cursor);
-    const leaderBotId = task.spec.roles?.leader?.botId ?? 'bot_leader';
-    const architectBotId = task.spec.roles?.architect?.botId ?? 'bot_architect';
-    const architectSession = task.spec.sessions?.architect ?? `sess_${task.id}_architect`;
 
     for (const event of polled.events ?? []) {
+      // P0-2: Always re-read freshest task state before routing each event
+      const task = runtime.task(initialTask.id);
+      if (!task || ['completed', 'cancelled'].includes(task.status)) break;
+
+      const leaderBotId = task.spec.roles?.leader?.botId ?? 'bot_leader';
+      const architectBotId = task.spec.roles?.architect?.botId ?? 'bot_architect';
+      const architectSession = task.spec.sessions?.architect ?? `sess_${task.id}_architect`;
       const route = routeLeaderEvent({ task, event, leaderBotId });
+
       if (route.action === 'pause') {
-        await runtime.control(task.id, 'pause');
-      } else if (route.action === 'resume') {
-        if (route.hint) {
-          await saveEvidenceFile(
-            task.spec.root,
-            'stage-guidance.json',
-            JSON.stringify({ hint: route.hint, eventId: event.eventId, at: new Date().toISOString() }, null, 2) + '\n',
-          );
+        if (task.status === 'active') {
+          await runtime.control(task.id, 'pause');
         }
-        await runtime.control(task.id, 'resume');
+      } else if (route.action === 'resume') {
+        // P0-2: Anti-poison-pill guard — never throw task_is_not_paused on an already-active task!
+        if (task.status === 'paused') {
+          if (route.hint) {
+            await saveEvidenceFile(
+              task.spec.root,
+              'stage-guidance.json',
+              JSON.stringify(
+                {
+                  hint: route.hint,
+                  kind: 'resume',
+                  revision: task.revision,
+                  stage: task.stage,
+                  eventId: event.eventId,
+                  at: new Date().toISOString(),
+                },
+                null,
+                2,
+              ) + '\n',
+            );
+          }
+          await runtime.control(task.id, 'resume');
+        } else if (typeof gateway.sendMessage === 'function') {
+          await gateway.sendMessage({
+            idempotencyKey: `resume-noop:${task.id}:${event.eventId ?? event.cursor}`,
+            botId: leaderBotId,
+            channelId: task.spec.destination,
+            format: 'markdown',
+            content: `[${task.id}] 任务当前已在运行中（stage=${task.stage}），无需重复恢复。`,
+          });
+        }
       } else if (route.action === 'revise') {
-        const current = runtime.task(task.id);
+        const token = safeFileToken(event.eventId ?? event.cursor);
         const ev = await saveEvidenceFile(
-          current.spec.root,
-          `evidence/leader-revise-${event.eventId ?? event.cursor}.md`,
+          task.spec.root,
+          `evidence/leader-revise-${token}.md`,
           `# Revision Request\n\n${route.instructions}\n`,
         );
         const updatedSpec = {
-          ...current.spec,
+          ...task.spec,
           feedback: [
-            ...(current.spec.feedback ?? []),
+            ...(task.spec.feedback ?? []),
             { comment: route.instructions, evidence: ev, actorId: event.senderId },
           ],
         };
         await runtime.revise(task.id, updatedSpec);
       } else if (route.action === 'proxy_architect_qa') {
-        // Dispatch a real silent read-only Q&A turn to Architect without touching approval seal
+        // P1-4: Dispatch silent read-only Q&A turn to Architect and relay answer if completed
+        let replyText = `已静默转交 Architect 解答（当前审批封存保持有效）：${route.question}`;
         if (typeof gateway.dispatch === 'function') {
-          await gateway.dispatch({
+          const receipt = await gateway.dispatch({
             target: { botId: architectBotId, sessionId: architectSession },
             options: { idempotencyKey: `qa:${task.id}:${event.eventId}`, visibility: 'silent' },
             prompt: `Read-only approval Q&A from owner (do NOT modify files or unseal approval): ${route.question}`,
             meta: { taskId: task.id, kind: 'proxy_architect_qa', eventId: event.eventId },
           });
+          if (receipt?.triggerId && typeof gateway.result === 'function') {
+            const qaRes = await gateway.result(receipt.target?.sessionId ?? architectSession, receipt.triggerId);
+            if (qaRes?.state === 'completed' && qaRes.answer) {
+              replyText = `**Architect 只读答复（审批封存保持有效）**：\n${qaRes.answer}`;
+            }
+          }
         }
         if (typeof gateway.sendMessage === 'function') {
           await gateway.sendMessage({
@@ -207,17 +283,47 @@ export function createControlPlaneServer({
             botId: leaderBotId,
             channelId: task.spec.destination,
             format: 'markdown',
-            content: `已静默转交 Architect 解答（当前审批封存保持有效）：${route.question}`,
+            content: replyText,
           });
         }
-      } else if (route.action === 'discussion_qa' && typeof gateway.sendMessage === 'function') {
-        await gateway.sendMessage({
-          idempotencyKey: `qa:${task.id}:${event.eventId}`,
-          botId: leaderBotId,
-          channelId: task.spec.destination,
-          format: 'markdown',
-          content: `已记录讨论问题：${route.question}`,
-        });
+      } else if (route.action === 'discussion_qa') {
+        // Disconnect 2: If task is paused waiting on clarification, owner's @Leader reply answers & wakes Architect!
+        if (task.status === 'paused' && task.issue === 'blocked:clarification') {
+          await saveEvidenceFile(
+            task.spec.root,
+            'stage-guidance.json',
+            JSON.stringify(
+              {
+                hint: route.question,
+                kind: 'clarification_answer',
+                revision: task.revision,
+                stage: task.stage,
+                eventId: event.eventId,
+                at: new Date().toISOString(),
+              },
+              null,
+              2,
+            ) + '\n',
+          );
+          await runtime.control(task.id, 'resume');
+          if (typeof gateway.sendMessage === 'function') {
+            await gateway.sendMessage({
+              idempotencyKey: `clarify-ack:${task.id}:${event.eventId ?? event.cursor}`,
+              botId: leaderBotId,
+              channelId: task.spec.destination,
+              format: 'markdown',
+              content: `已收到澄清结论并唤醒 ${task.stage} 阶段继续推进。`,
+            });
+          }
+        } else if (typeof gateway.sendMessage === 'function') {
+          await gateway.sendMessage({
+            idempotencyKey: `qa:${task.id}:${event.eventId}`,
+            botId: leaderBotId,
+            channelId: task.spec.destination,
+            format: 'markdown',
+            content: `已记录讨论问题：${route.question}`,
+          });
+        }
       }
 
       cap.cursor = String(event.cursor);
@@ -230,13 +336,12 @@ export function createControlPlaneServer({
 
   /**
    * Unlocked per-task tick body — MUST only be called while already holding `queue.run(taskId, ...)`.
-   * Prevents P0-1 re-entrant deadlock when invoked from `queue.tick()` inside `tickAll()`.
    */
   async function processSingleTaskUnlocked(taskId) {
+    const t0 = Date.now();
     let task = runtime.task(taskId);
     if (!task) return null;
 
-    // Pitfall #3: Always visit terminal tasks once to guarantee capture unbind (survives restart via cpStore)
     if (['completed', 'cancelled'].includes(task.status)) {
       const cap = cpStore.getCapture(task.id);
       if (cap && !cap.cleaned) {
@@ -259,9 +364,11 @@ export function createControlPlaneServer({
           cpStore.upsertCapture({ ...cap, cleaned: true });
         }
       }
+      emitLog('info', 'task_tick_ok', { taskId, stage: task.stage, status: task.status, durationMs: Date.now() - t0 });
       return task;
     } catch (err) {
       debouncer.record(taskId, err);
+      emitLog('error', 'task_tick_error', { taskId, error: err.message, durationMs: Date.now() - t0 });
       const visible = debouncer.visibleError(taskId);
       if (visible && typeof gateway.sendMessage === 'function') {
         await gateway
@@ -308,12 +415,8 @@ export function createControlPlaneServer({
         });
       }
 
-      // Optional Bearer token authentication for all /api/* routes
-      if (authToken) {
-        const header = req.headers.authorization || '';
-        if (header !== `Bearer ${authToken}`) {
-          return sendJson(res, 401, { error: 'unauthorized' });
-        }
+      if (authToken && !timingSafeBearerMatch(req.headers.authorization, authToken)) {
+        return sendJson(res, 401, { error: 'unauthorized' });
       }
 
       if (method === 'GET' && path === '/api/tasks') {
@@ -426,7 +529,7 @@ export function createControlPlaneServer({
     processSingleTask,
     tickAll,
     async listen(port = 18790, host = process.env.CONTROL_PLANE_HOST ?? '127.0.0.1') {
-      await new Promise(resolve => server.listen(port, host, resolve));
+      await new Promise(resolveListen => server.listen(port, host, resolveListen));
       if (tickIntervalMs > 0) {
         tickTimer = setInterval(() => {
           tickAll().catch(() => {});
@@ -438,13 +541,17 @@ export function createControlPlaneServer({
     },
     async close() {
       if (tickTimer) clearInterval(tickTimer);
-      await new Promise(resolve => server.close(resolve));
+      await new Promise(resolveClose => server.close(resolveClose));
       cpStore.close();
       runtime.close();
     },
   };
 }
 
+/**
+ * P0-4: Aligned 1:1 with `templates/project-config.example.json` (`repositories[].id` / `localPath`,
+ * `allowedTargets`, `envPattern`, `roles`).
+ */
 export async function loadDeliveryConfig(configPath) {
   if (!configPath) return {};
   const raw = JSON.parse(await readFile(configPath, 'utf8'));
@@ -453,12 +560,21 @@ export async function loadDeliveryConfig(configPath) {
     if (binding?.botId) roleBots[role] = binding.botId;
   }
   const repoLocalPaths = {};
+  const inferredTargets = [];
   for (const repo of raw.repositories ?? []) {
-    if (repo.name && repo.localPath) repoLocalPaths[repo.name] = repo.localPath;
+    const repoKey = repo.id ?? repo.name;
+    if (repoKey && repo.localPath) repoLocalPaths[repoKey] = repo.localPath;
+    if (repo.targetId) inferredTargets.push(repo.targetId);
+    else if (repoKey && repoKey.includes('/')) inferredTargets.push(repoKey.split('/').pop());
   }
-  const allowedTargets = Array.isArray(raw.deploymentProfiles)
-    ? raw.deploymentProfiles.map(p => p.id || p.applicationId).filter(Boolean)
-    : raw.allowedTargets;
+  const allowedTargets = Array.isArray(raw.allowedTargets)
+    ? raw.allowedTargets
+    : Array.isArray(raw.deploymentProfiles)
+      ? raw.deploymentProfiles.map(p => p.id || p.applicationId).filter(Boolean)
+      : inferredTargets.length > 0
+        ? inferredTargets
+        : undefined;
+
   return {
     raw,
     platformId: raw.platformId,
@@ -472,8 +588,8 @@ export async function loadDeliveryConfig(configPath) {
   };
 }
 
-// Standalone daemon entrypoint when run via `node reference-control-plane/src/server.mjs`
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Standalone daemon entrypoint (P1-6: canonical pathToFileURL check)
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const port = Number(process.env.CONTROL_PLANE_PORT ?? '18790');
   const host = process.env.CONTROL_PLANE_HOST ?? '127.0.0.1';
   const database = process.env.DELIVERY_DB_PATH ?? ':memory:';
@@ -500,10 +616,20 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     platformConfig: loaded.platformConfig ?? {},
     tickIntervalMs,
     authToken,
+    logger: entry => console.log(JSON.stringify(entry)),
   });
 
   const info = await cp.listen(port, host);
   console.log(
-    `L3 Reference Control Plane listening on http://${host}:${info.port} (platform=${platformId}, db=${database}, gateway=${gatewayUrl}, mockVerifiers=${allowMockVerifiers})`,
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      level: 'info',
+      event: 'control_plane_started',
+      listenUrl: `http://${host}:${info.port}`,
+      platformId,
+      database,
+      gatewayUrl,
+      allowMockVerifiers,
+    }),
   );
 }

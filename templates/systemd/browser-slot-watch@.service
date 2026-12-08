@@ -3,5 +3,7 @@ Description=CDP Health Watchdog Check for Browser Slot (%i)
 
 [Service]
 Type=oneshot
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="SLOT_LOCK_FILE=/var/lib/multi-agent-delivery/%i.lock"
 EnvironmentFile=%h/.config/multi-agent-delivery/%i.env
-ExecStart=/usr/bin/env bash %h/multi-agent-delivery-playbook/scripts/server-browser-slot.sh watch --slot %i --cdp-port ${SLOT_CDP_PORT} --service browser-slot@%i.service
+ExecStart=/usr/bin/env bash %h/multi-agent-delivery-playbook/scripts/server-browser-slot.sh watch --slot %i --cdp-port ${SLOT_CDP_PORT} --service browser-slot@%i.service --lock-file ${SLOT_LOCK_FILE}

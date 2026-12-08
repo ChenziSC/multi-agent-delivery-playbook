@@ -10,6 +10,7 @@
 | [browser-slot@.service](browser-slot@.service) | 按槽位实例托管持久化 Xpra + Chrome（例如 `slot-1` / `slot-2`） |
 | [browser-slot-watch@.service](browser-slot-watch@.service) + [browser-slot-watch@.timer](browser-slot-watch@.timer) | 每 2 分钟探活 CDP 端口，挂死自动拉起 |
 | [start-gateway-isolated.sh](start-gateway-isolated.sh) | 同机多平台隔离启动 L1 网关（统一规范化 `realpath "$HOME"` 与显式 `PATH`） |
+| [run-agent-sandboxed.sh](run-agent-sandboxed.sh) | 基于 Linux `bwrap` 的 OS 级角色沙箱包装（只读角色 `--ro-bind` 源码，屏蔽 `.env` 与 `state.sqlite`） |
 
 ## 快速安装示例
 

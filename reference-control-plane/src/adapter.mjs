@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -7,6 +7,7 @@ import { computeChangedFiles, computeRevalidationPlan } from './revalidation.mjs
 import { normalizeMessageContent } from './leader-router.mjs';
 
 const execFileAsync = promisify(execFile);
+const HEX64 = /^[0-9a-f]{64}$/;
 
 const STAGE_TO_ROLE = Object.freeze({
   architecture: 'architect',
@@ -37,6 +38,33 @@ async function readOptionalFile(fullPath) {
 }
 
 /**
+ * Lightweight delivery-report.schema.json validator applied when the report artifact is JSON.
+ * Ensures summary, changes (1..5), document.snapshot (64-hex), inventory (>= 1), and media (<= 6, valid video metadata).
+ */
+export function assertStructuredDeliveryReport(data) {
+  if (!data || typeof data !== 'object') throw new Error('invalid_delivery_report_json');
+  if (typeof data.summary !== 'string' || !data.summary.trim()) throw new Error('delivery_report_summary_required');
+  if (!Array.isArray(data.changes) || data.changes.length < 1 || data.changes.length > 5) {
+    throw new Error('delivery_report_changes_must_be_1_to_5');
+  }
+  if (!data.document || !HEX64.test(data.document.snapshot || '')) {
+    throw new Error('delivery_report_document_snapshot_required');
+  }
+  if (!Array.isArray(data.inventory) || data.inventory.length < 1) {
+    throw new Error('delivery_report_inventory_required');
+  }
+  if (!Array.isArray(data.media) || data.media.length > 6) {
+    throw new Error('delivery_report_media_max_6');
+  }
+  for (const m of data.media) {
+    if (!['image', 'video'].includes(m?.type)) throw new Error(`delivery_report_invalid_media_type:${m?.type}`);
+    if (m.type === 'video' && (!m.cover || !Number.isInteger(m.durationMs) || m.durationMs <= 0)) {
+      throw new Error('delivery_report_video_requires_cover_and_durationMs');
+    }
+  }
+}
+
+/**
  * Concrete runnable L3 DeliveryAdapter implementing the unified 10-method contract
  * (specs/adapter-contract.md) 1:1 with reference-runtime/src/runtime.mjs.
  *
@@ -63,9 +91,9 @@ export function createReferenceAdapter({
   changedFilesResolver = null,
   deploymentVerifier = null,
   previewVerifier = null,
+  mediaUploader = null,
   highRiskPatterns = undefined,
 }) {
-  // Tracks verified live deployments for same-commit live-ready reuse
   const liveDeployments = new Map();
 
   return {
@@ -100,7 +128,7 @@ export function createReferenceAdapter({
         if (err.code !== 'ENOENT') return false;
       }
 
-      // If inputs were already sealed for this revision, verify sealed design/clarification hashes have not been tampered with
+      // Continuous tamper verification once approval seals inputs for this revision
       const sealRaw = await readOptionalFile(join(task.spec.root, 'sealed-inputs.json'));
       if (sealRaw) {
         const sealed = JSON.parse(sealRaw.toString('utf8'));
@@ -127,7 +155,6 @@ export function createReferenceAdapter({
 
       let planRef = null;
       if (task.facts?.architecture?.plan) {
-        // Verify exact SHA-256 integrity of sealed architecture plan before recording seal
         await readEvidence(task.spec.root, task.facts.architecture.plan);
         planRef = task.facts.architecture.plan;
       } else {
@@ -156,7 +183,6 @@ export function createReferenceAdapter({
       const actor = task.spec.roles?.[role]?.botId ?? roleBots[role];
       const sessionId = task.spec.sessions?.[role] ?? `sess_${task.id}_${role}`;
 
-      // When entering approval / human_acceptance, ensure approval card is registered on L1 gateway
       if (['approval', 'human_acceptance'].includes(task.stage)) {
         const inputData = JSON.parse(await readFile(join(task.spec.root, input.path), 'utf8'));
         if (inputData.decision && typeof gateway.sendApprovalCard === 'function') {
@@ -172,13 +198,19 @@ export function createReferenceAdapter({
         }
       }
 
-      // Include any persisted human resume guidance (`@Leader 继续: <hint>`)
+      // P1-3: Consume stage-guidance.json ONLY when scoped to the exact (revision, stage), then delete to prevent leakage
       let guidanceHint = '';
-      const guidanceRaw = await readOptionalFile(join(task.spec.root, 'stage-guidance.json'));
+      const guidancePath = join(task.spec.root, 'stage-guidance.json');
+      const guidanceRaw = await readOptionalFile(guidancePath);
       if (guidanceRaw) {
         try {
           const parsed = JSON.parse(guidanceRaw.toString('utf8'));
-          if (parsed?.hint) guidanceHint = `\nHuman resume guidance: ${parsed.hint}`;
+          if (parsed?.hint && parsed.revision === task.revision && parsed.stage === task.stage) {
+            guidanceHint = `\nHuman guidance (${parsed.kind ?? 'resume'}): ${parsed.hint}`;
+            await unlink(guidancePath).catch(() => {});
+          } else if (parsed?.revision !== task.revision) {
+            await unlink(guidancePath).catch(() => {});
+          }
         } catch {
           // ignore malformed optional guidance
         }
@@ -203,8 +235,20 @@ export function createReferenceAdapter({
       };
     },
 
-    async readDecision(_task, _work, expected) {
-      return gateway.readCardDecision(expected.requestId);
+    async readDecision(task, _work, expected) {
+      const receipt = await gateway.readCardDecision(expected.requestId);
+      // Disconnect 1: Materialize human card reject comment into immutable evidence file so L2 revise() succeeds cleanly
+      if (receipt?.state === 'answered' && receipt.answer === 'reject' && !receipt.feedback?.evidence) {
+        const comment = String(receipt.comment ?? receipt.feedback?.comment ?? 'Rejected via approval card');
+        const safeId = String(expected.requestId).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 48);
+        const ev = await saveEvidence(
+          task.spec.root,
+          `evidence/decision-reject-${safeId}.md`,
+          `# Decision Rejected\n\n- requestId: ${expected.requestId}\n- actorId: ${receipt.actorId}\n\n## Feedback\n\n${comment}\n`,
+        );
+        return { ...receipt, feedback: { comment, evidence: ev } };
+      }
+      return receipt;
     },
 
     async retireDecision(task, work) {
@@ -236,7 +280,6 @@ export function createReferenceAdapter({
           continue;
         }
 
-        // Fail-Closed in production unless allowMockVerifiers: true is explicitly opted in for local demo/tests
         if (!allowMockVerifiers) {
           throw new Error(`deployment_verifier_required:${target.id}`);
         }
@@ -319,8 +362,22 @@ export function createReferenceAdapter({
 
     async deliverReport(task, { report, expected, workKey, operation }) {
       const opKey = `report:${workKey}`;
+      const rawText = report.toString('utf8').trim();
+      let renderedSummary = rawText.slice(0, 1500);
+
+      // Disconnect 3: When report artifact is structured JSON, enforce delivery-report.schema.json invariants!
+      if (rawText.startsWith('{')) {
+        const parsed = JSON.parse(rawText);
+        assertStructuredDeliveryReport(parsed);
+        if (typeof mediaUploader === 'function' && parsed.media.length > 0) {
+          await mediaUploader({ task, media: parsed.media });
+        }
+        const changeBullets = parsed.changes.map(c => `- ${c}`).join('\n');
+        renderedSummary = `${parsed.summary}\n\n${changeBullets}\n\n(Inventory: ${parsed.inventory.length}, Media: ${parsed.media.length})`;
+      }
+
       const marker = `[report:${expected.contentDigest.slice(0, 12)}]`;
-      const content = `📦 **交付完成**：${task.spec.title ?? task.id} ${marker}\n\n${report.toString('utf8').slice(0, 1500)}`;
+      const content = `📦 **交付完成**：${task.spec.title ?? task.id} ${marker}\n\n${renderedSummary}`;
 
       const verifyReadBack = async messageId => {
         if (typeof gateway.readMessage !== 'function') return;
@@ -346,7 +403,6 @@ export function createReferenceAdapter({
             await verifyReadBack(res.messageId);
             return { ...expected, status: 'delivered', messageId: res.messageId };
           },
-          // Restart-proof reconcile: queries L1 Gateway persistent history by idempotencyKey
           reconcile: async () => {
             if (typeof gateway.findMessageByIdempotencyKey !== 'function') return null;
             const lookup = await gateway.findMessageByIdempotencyKey(opKey);

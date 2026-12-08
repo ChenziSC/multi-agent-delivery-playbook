@@ -90,6 +90,7 @@ export function createMockGatewayServer({ onDispatch } = {}) {
         return sendJson(res, 200, {
           state: record.state,
           ...(record.terminalErrorCode ? { terminalErrorCode: record.terminalErrorCode } : {}),
+          ...(record.answer ? { answer: record.answer } : {}),
         });
       }
 
@@ -241,6 +242,7 @@ export function createMockGatewayServer({ onDispatch } = {}) {
           actorId: body.actorId,
           receiptId: body.receiptId ?? `rcpt_${++seq}`,
           answer: body.answer ?? 'approve',
+          ...(body.comment ? { comment: body.comment } : {}),
           ...(body.feedback ? { feedback: body.feedback } : {}),
         };
         cards.set(requestId, existing);

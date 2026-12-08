@@ -27,6 +27,15 @@ const optionalJSON = file =>
       throw err;
     });
 
+export const DEFAULT_STAGE_TIMEOUTS_MS = Object.freeze({
+  architecture: 20 * 60 * 1000,
+  development: 60 * 60 * 1000,
+  review: 20 * 60 * 1000,
+  deployment: 40 * 60 * 1000,
+  validation: 30 * 60 * 1000,
+  report: 10 * 60 * 1000,
+});
+
 export const workDirectory = key => `work/${digest(key).slice(0, 24)}`;
 
 async function saveJSON(root, relPath, value) {
@@ -71,12 +80,14 @@ export class DeliveryRuntime {
   #store;
   #gateway;
   #adapter;
+  #stageTimeouts;
   #busy = new Set();
 
-  constructor({ database, gateway, adapter }) {
+  constructor({ database, gateway, adapter, stageTimeouts = DEFAULT_STAGE_TIMEOUTS_MS }) {
     this.#store = new DeliveryStore(database);
     this.#gateway = gateway;
     this.#adapter = adapter;
+    this.#stageTimeouts = stageTimeouts;
   }
 
   close() {
@@ -114,8 +125,13 @@ export class DeliveryRuntime {
 
   async #cancelCurrent(task) {
     const work = task.currentWork && this.work(task.currentWork);
-    if (!work) return;
-    if (!work.receipt) throw new EvidenceError('cancel_execution_identity_unconfirmed');
+    if (!work || work.consumed) return;
+    // P1-2: If gateway.dispatch() failed before returning a receipt, cleanly consume work & retire card instead of wedging cancel/revise
+    if (!work.receipt) {
+      await this.#adapter.retireDecision?.(task, work);
+      this.#store.consumeWork(work.key);
+      return;
+    }
     const result = await this.#gateway.result(work.receipt.sessionId, work.receipt.triggerId);
     if (result.state === 'running') await this.#gateway.interrupt(work.receipt.sessionId, work.receipt.triggerId);
     await this.#adapter.retireDecision?.(task, work);
@@ -220,7 +236,17 @@ export class DeliveryRuntime {
       observation = JSON.parse(await readEvidence(task.spec.root, work.result));
     } else {
       const native = await this.#gateway.result(work.receipt.sessionId, work.receipt.triggerId);
-      if (native.state === 'running') return this.task(id);
+      if (native.state === 'running') {
+        // Blind Spot 1: Turn stall watchdog for non-human-wait stages
+        if (!['approval', 'human_acceptance'].includes(task.stage)) {
+          const timeoutMs = task.spec.stageTimeouts?.[task.stage] ?? this.#stageTimeouts?.[task.stage] ?? 0;
+          if (timeoutMs > 0 && work.dispatchedAt && Date.now() - work.dispatchedAt > timeoutMs) {
+            await this.#gateway.interrupt(work.receipt.sessionId, work.receipt.triggerId);
+            return this.#store.hold(id, `stage_timeout:${task.stage}`, key);
+          }
+        }
+        return this.task(id);
+      }
       if (native.state === 'not_found') throw new Error('native_result_not_found');
       let output = null;
       let outputError = null;
@@ -240,6 +266,16 @@ export class DeliveryRuntime {
     if (this.task(id).status !== 'active' || this.task(id).currentWork !== key) return this.task(id);
     if (observation.native.terminalErrorCode === 'dispatch_unknown') return this.#store.hold(id, 'dispatch_unknown', key);
 
+    // Disconnect 1: Approval / human_acceptance is a human wait state — silently wait while decision is pending!
+    if (['approval', 'human_acceptance'].includes(task.stage)) {
+      const expected = decisionFor(task);
+      const decision = await this.#adapter.readDecision(task, work, expected);
+      if (!decision || decision.state === 'pending') {
+        return this.task(id);
+      }
+      observation = { ...observation, decision };
+    }
+
     try {
       const next = await this.#accept(task, work, observation);
       check(await this.#adapter.checkInputs(this.task(id)), 'unconsumed_user_input');
@@ -251,7 +287,7 @@ export class DeliveryRuntime {
       return this.#store.advance(key, next).task;
     } catch (err) {
       if (!(err instanceof EvidenceError)) throw err;
-      if (['approval_required', 'external_write_unknown', 'unconsumed_user_input'].includes(err.code)) {
+      if (['approval_required', 'external_write_unknown', 'unconsumed_user_input', 'input_seal_failed'].includes(err.code)) {
         return this.#store.hold(id, err.code, key);
       }
       return this.#store.recover(key, { reason: err.code, nextStage: task.stage, facts: task.facts, limit: 2 });
@@ -379,12 +415,12 @@ export class DeliveryRuntime {
     };
   }
 
-  async #accept(task, work, { native, output }) {
+  async #accept(task, work, { native, output, decision }) {
     let value = output;
     const facts = { ...task.facts };
     if (['approval', 'human_acceptance'].includes(task.stage)) {
       const expected = decisionFor(task);
-      value = await this.#adapter.readDecision(task, work, expected);
+      value = decision ?? (await this.#adapter.readDecision(task, work, expected));
       if (value?.answer === 'reject' && value.feedback?.evidence) {
         assertDecision(expected, { ...value, answer: 'approve' });
         await this.#references(task, [value.feedback.evidence]);
@@ -399,7 +435,11 @@ export class DeliveryRuntime {
       check(native.state === 'completed', `native_${native.state}`);
       check(value?.workKey === work.key && value.stage === task.stage, 'output_work_mismatch');
       if (value.outcome === 'blocked') {
-        return { facts, nextStage: task.stage, status: 'paused', issue: 'external_dependency_blocked' };
+        // Disconnect 2: Preserve blocker.kind & structured blocker payload so L3 can render batch questions to IM
+        const kind = value.blocker?.kind;
+        const issue = kind ? `blocked:${kind}` : 'external_dependency_blocked';
+        facts.lastBlocker = value.blocker ?? null;
+        return { facts, nextStage: task.stage, status: 'paused', issue };
       }
       if (['review', 'validation'].includes(task.stage) && value.outcome === 'failed' && value.failureKind === 'product') {
         await this.#references(task, value.evidence);
@@ -432,11 +472,16 @@ export class DeliveryRuntime {
         const cases = await this.#jsonEvidence(task, value.cases);
         assertCasePlan(task.spec.requirements, cases);
         facts.architecture = { plan: value.plan, cases: value.cases, casePlanDigest: value.cases.sha256 };
+        delete facts.lastBlocker;
         break;
       }
       case 'approval':
+        // P0-5: Seal approved design & clarifications IMMEDIATELY upon approval so development/review/validation are protected!
+        check(await this.#adapter.sealInputs(task), 'input_seal_failed');
+        facts.approval = value;
+        break;
       case 'human_acceptance':
-        facts[task.stage] = value;
+        facts.human_acceptance = value;
         break;
       case 'development':
         sourcesDigest(value.sources);

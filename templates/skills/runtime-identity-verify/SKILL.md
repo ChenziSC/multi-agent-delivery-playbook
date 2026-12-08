@@ -31,7 +31,7 @@ description: 对预览环境的所有受测服务与前端静态入口探测 X-R
 | 5 | 多副本一致 | 连续 $N \ge 3$ 次采样的 `commit` 与 `artifact_id` 全部相同 |
 
 ### 第 3 步：判定输出
-- **全部目标通过**：将实测数组写入 `output.json` 的 `validation.runtimeIdentities`，方可放行进入 `e2e-verify-and-record`；
+- **全部目标通过**：将实测探测快照落盘至 `<task.root>/evidence/runtime-identity.json`（供 `output.json` 顶层 `results[].evidence` 引用），方可放行进入 `e2e-verify-and-record`；
 - **任一目标不通过**：**立即中止验收**，输出 `outcome: "blocked"`（`blocker.kind: "environment"`），并在 `blocker.summary` 中附上「期望 Commit/环境 vs 实测 Commit/环境」清晰 Diff。
 
 ## 硬禁区
