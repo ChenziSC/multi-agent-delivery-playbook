@@ -1,0 +1,18 @@
+{
+  "name": "multi-agent-delivery-reference-control-plane",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency runnable L3 Reference Control Plane, Mock L1 Gateway, and CLI built directly on reference-runtime.",
+  "bin": {
+    "delivery-cli": "./bin/delivery-cli.mjs"
+  },
+  "scripts": {
+    "start": "node ./src/server.mjs",
+    "demo": "node ./bin/delivery-cli.mjs demo",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

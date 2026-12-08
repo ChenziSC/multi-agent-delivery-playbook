@@ -6,7 +6,7 @@ description: 为隔离任务分支触发或复用目标预览环境（Vercel / D
 # 隔离预览环境部署与终态轮询（Preview Deploy Watch）
 
 > **适用角色**：Developer（仅 `full` 模式 `deployment` 阶段）  
-> **受管模式兼容**：仅部署到 `task.targets` 声明的隔离 `spaceName`，严禁触碰生产环境或其他并发任务的预览环境。
+> **受管模式兼容**：仅部署到 `task.targets` 声明的隔离 `environment`，严禁触碰生产环境或其他并发任务的预览环境。
 
 ## 项目定制占位符（接入前替换）
 - **部署平台与触发命令**：
@@ -37,5 +37,5 @@ description: 为隔离任务分支触发或复用目标预览环境（Vercel / D
 
 ## 硬禁区
 - 严禁使用 `--force` 或绕过部署状态查询直接谎报成功；
-- 严禁覆盖生产环境、公共基线环境或其他任务的 `spaceName`；
+- 严禁覆盖生产环境、公共基线环境或其他任务的 `environment`；
 - 严禁部署包含本地未提交改动的脏构建（`dirty: true`）。

@@ -73,10 +73,11 @@
   "plugins": [
     {
       "name": "delivery-control-plane",
-      "script": "./dist/control-plane/server.mjs",
-      "cwd": "/srv/multi-agent-delivery",
+      "script": "./reference-control-plane/src/server.mjs",
+      "cwd": "/srv/multi-agent-delivery-playbook",
       "env": {
         "CONTROL_PLANE_PORT": "18790",
+        "GATEWAY_BASE_URL": "http://127.0.0.1:18780",
         "DELIVERY_DB_PATH": "/var/lib/multi-agent-delivery/state.sqlite",
         "DELIVERY_CONFIG_PATH": "/var/lib/multi-agent-delivery/project-config.json"
       },

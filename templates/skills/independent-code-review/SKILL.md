@@ -43,7 +43,7 @@ description: 在物理隔离的只读会话中，对照封存技术方案与真�
 
 - 每条 Finding **必须**包含 `severity`、`file`、`line`（精确行号）与可复核的事实说明；
 - 存在任意 `critical` 或 `major` → 输出 `outcome: "failed"`, `failureKind: "product"`；
-- 全部清零 → 输出 `outcome: "passed"` 并精确记录 `review.reviewedCommits`。
+- 全部清零 → 输出 `outcome: "passed"`，并在 `output.json` 顶层精确记录 `sourceDigest` 与 `evidence[]`（如为验证返工复审，补充 `revalidationImpact`）。
 
 ## 硬禁区
 - 严禁代 Developer 修改一行代码；

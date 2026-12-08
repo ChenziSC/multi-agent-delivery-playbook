@@ -1,8 +1,10 @@
-# 07 · 司外任意平台从 0 接入指南
+# 07 · 任意业务平台从 0 接入指南
 
 > **一句话核心结论**：不要一上来就追求全套探针和真机录屏——任何新业务平台都应分 **Phase 1（1–2 天跑通 `commit` 模式骨架）→ Phase 2（1–2 周补齐 `full` 模式预览与真机验真）→ Phase 3（规模化并发与持续沉淀）** 三阶段渐进落地。
 
-> **前置阅读提示**：如果你面对的是一个尚无 `AGENTS.md`、单测或 Skill 沉淀的**白板业务项目**，请先按 [08 · 白板项目接入准备与 Skill 渐进沉淀指南](08-project-readiness-and-skills.md) 完成项目体检，或直接用 [BOOTSTRAP.md](../BOOTSTRAP.md) 让 Coding Agent 引导完成初始化。
+> **前置阅读提示**：
+> - 如果你面对的是尚无 `AGENTS.md`、单测或 Skill 沉淀的**白板项目**，请先按 [08 · 白板项目接入准备与 Skill 渐进沉淀指南](08-project-readiness-and-skills.md) 体检，或直接用 [BOOTSTRAP.md](../BOOTSTRAP.md) 引导初始化；
+> - 如果你面对的是**已有一套单人交互式 AI Skills、重型多仓、远端单测或微前端/企业 SSO 的存量成熟项目**，请务必先读 [10 · 存量 AI-Ready 项目与复杂工程体系的受管适配指南](10-brownfield-ai-and-complex-repos.md)。
 
 ---
 
@@ -35,13 +37,13 @@ flowchart LR
 
 在**不改业务仓库一行探针代码、不配真机浏览器**的前提下，按以下 8 步即可最快验证整套多机器人编排骨架：
 
-1. **校验基础工具与认证**：确认 Node、Git SSH（具备推分支与建 PR 权限）、GitHub CLI（`gh auth status`）及目标编码 Agent CLI 全部连通。
+1. **校验宿主机基础环境**：先运行 `bash scripts/doctor.sh` 一键体检 Node ≥ 22.5、`git`、`flock`、`realpath "$HOME"` 等基础依赖，并确认 Git SSH 与编码 Agent CLI 连通。
 2. **规划独立运行时目录**：创建 `~/agent-delivery-runtime/`，目录与业务源码仓物理分离，包含 `gateway/`、`delivery/config.json`、`delivery/state.sqlite`、`tasks/`。
 3. **编写多仓项目配置与初始基线**：参照 [templates/project-config.example.json](../templates/project-config.example.json) 登记 1–2 个目标 GitHub 仓库的默认分支、依赖安装命令与单测命令（暂不配置 `deployment_profiles`）；放置初始空 `baselines.json`（`{}`）避免模块加载期缺文件报错。
 4. **配置平台身份与分支规则**：在 `delivery/config.json` 中显式声明 `platformId`、`teamLabel`、`branchPrefixes`（如 `["feat/", "fix/", "hotfix/"]`——切勿遗漏团队实际使用的分支前缀）、6 角色 `botAppId` 与负责人 `decisionActor`。
-5. **编译 6 份 SSOT 角色提示词**：基于 [templates/prompts/](../templates/prompts/) 定制业务域规范，运行 `sync-role-prompts --check` 确认零漂移；**关键提醒**：若目标仓库的 `AGENTS.md` 含有面向单人交互的“修改完停等人工确认再 commit”规则，或含有交互式 Git Hooks（如读取 `/dev/tty`），必须在 `_common.md` 显式声明受管阶段自主提交优先级与非交互执行策略。
-6. **启动网关与控制面服务**：拉起开源 BotMux（确认 6 个 Bot 全部在线）与 L2/L3 交付服务，检查本地健康接口 `GET http://127.0.0.1:<port>/health` 返回 `online: true, errors: 0`。
-7. **校验 CLI 与状态查询**：通过控制面 CLI 执行 `status` 命令确认能正常读写 SQLite 任务库。
+5. **编译并推送 6 份 SSOT 角色提示词**：基于 [templates/prompts/](../templates/prompts/) 定制业务域规范，运行 `node scripts/sync-role-prompts.mjs --check` 确认零漂移，并用 `node scripts/push-role-prompts.mjs` 推送至网关并回读校验 SHA-256；**关键提醒**：若目标仓库的 `AGENTS.md` 含有面向单人交互的“修改完停等人工确认再 commit”规则，或含有交互式 Git Hooks（如读取 `/dev/tty`），必须在 `_common.md` 显式声明受管阶段自主提交优先级（详见 [docs/10](10-brownfield-ai-and-complex-repos.md)）。
+6. **启动网关与控制面服务**：使用 [templates/systemd/](../templates/systemd/)（推荐）或 `docker-compose.example.yml` 拉起网关与 [reference-control-plane/src/server.mjs](../reference-control-plane/src/server.mjs)，检查 `GET http://127.0.0.1:18790/healthz` 返回 `ok: true`。
+7. **校验 CLI 与状态查询**：运行 `node reference-control-plane/bin/delivery-cli.mjs status`（或先跑 `npm --prefix reference-control-plane run demo` 验证本地 7 阶段全链路闭环）。
 8. **跑通首个真实小需求**：在飞书/企微拉一个测试群（仅含负责人 + 6 个机器人），`@Leader` 下发一条单仓小改动需求，走完「方案前澄清 → 原生确认 → 隔离 Worktree 开发与单测 → 独立 Reviewer 审查 → PR 交付报告（含回读核验）」。闭环即标志 Phase 1 达标。
 
 ---

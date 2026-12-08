@@ -1,13 +1,19 @@
 {
-  "workKey": "work_review_attempt_2",
+  "workKey": "task-20260601-order-filter:1:review:2:1",
   "stage": "review",
   "outcome": "passed",
+  "sourceDigest": "3d2e83efb0525729b529225966074fe7d5bb31abeae99c91861fff70fbcdbb4d",
   "summary": "复审通过：order-api 新提交已补齐状态白名单校验、400 INVALID_ORDER_STATUS 返回及对应单测，web-portal URL 同步与非法值过滤逻辑与封存方案完全一致，无遗留 critical/major 问题。",
-  "review": {
-    "reviewedCommits": {
-      "acme/web-portal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "acme/order-api": "cccccccccccccccccccccccccccccccccccccccc"
-    },
-    "findings": []
+  "evidence": [
+    {
+      "path": "evidence/review-attempt-2.md",
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  ],
+  "findings": [],
+  "revalidationImpact": {
+    "mode": "scoped",
+    "affectedCaseIds": ["CASE-02"],
+    "reason": "仅修复 order-api 非法状态白名单分支，未改动共享中间件或前端筛选组件。"
   }
 }

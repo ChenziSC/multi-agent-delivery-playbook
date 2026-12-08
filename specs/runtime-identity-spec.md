@@ -58,7 +58,7 @@
 
 ```mermaid
 flowchart LR
-    P["L3 readPreview / L4 Validator 探针"] --> M1["模式 A：HTTP 响应头<br/>X-Runtime-Identity (Base64/JSON)<br/>适用：Node / Go / Python HTTP API 与 SSR"]
+    P["L3 readDeployments / readPreview / L4 Validator 探针"] --> M1["模式 A：HTTP 响应头<br/>X-Runtime-Identity (Base64/JSON)<br/>适用：Node / Go / Python HTTP API 与 SSR"]
     P --> M2["模式 B：网关/探针 JSON 端点<br/>GET /_runtime/identity<br/>适用：微服务集群 / RPC 网关聚合"]
     P --> M3["模式 C：静态 SPA 内联脚本标签<br/>&lt;script type='application/json' id='runtime-static-identity'&gt;<br/>适用：纯静态前端 / CDN 托管 SPA"]
 ```
@@ -107,9 +107,9 @@ X-Runtime-Source-Proof: repo=acme/web-portal;branch=feat/task-101;commit=a1b2c3d
 
 ---
 
-## 5. 五要素就绪硬校验规则（`readPreview` 执行标准）
+## 5. 五要素就绪硬校验规则（`readDeployments` / `readPreview` 执行标准）
 
-L3 `readPreview` 与 L4 Validator 在开始任何真机 E2E 断言前，**必须以代码硬校验**以下 5 项条件，全部通过才算就绪：
+L3 `readDeployments`（`full` 模式）、`readPreview`（`ui-human` 模式）与 L4 Validator 在开始任何真机 E2E 断言前，**必须以代码硬校验**以下 5 项条件，全部通过才算就绪：
 
 | # | 校验要素 | 判定规则 | 失败归因 |
 |---|---|---|---|

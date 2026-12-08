@@ -1,0 +1,16 @@
+{
+  "plugin": "delivery-control-plane",
+  "cli": {
+    "bin": "node reference-control-plane/bin/delivery-cli.mjs",
+    "commands": [
+      { "name": "demo", "description": "Run local zero-dependency 7-stage end-to-end demo" },
+      { "name": "bootstrap", "args": ["[task-spec.json]"], "description": "Check control-plane health and validate TaskSpec" },
+      { "name": "create", "args": ["<task-spec.json>"], "description": "Admit and create a new delivery task" },
+      { "name": "status", "args": ["[taskId]"], "description": "Inspect one task or list all tasks" },
+      { "name": "pause", "args": ["<taskId>"], "description": "Pause an active task" },
+      { "name": "resume", "args": ["<taskId>"], "description": "Resume a paused task (unlocks dispatch_unknown)" },
+      { "name": "cancel", "args": ["<taskId>"], "description": "Cancel a task, interrupt active turn, and unbind capture" },
+      { "name": "continue", "args": ["<taskId>"], "description": "Unbind capture and schedule ordered non-Leader-first session close" }
+    ]
+  }
+}

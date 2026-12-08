@@ -1,0 +1,10 @@
+[Unit]
+Description=2-Minute CDP Health Watchdog Timer for Browser Slot (%i)
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=2min
+Unit=browser-slot-watch@%i.service
+
+[Install]
+WantedBy=timers.target

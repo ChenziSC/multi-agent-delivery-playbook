@@ -2,15 +2,20 @@
 /**
  * Runtime Contract & Invariant Validator (zero external dependencies)
  *
- * Validates concrete JSON artifacts against the playbook's core invariants:
- *   node scripts/validate-contracts.mjs <type> <json-file>
+ * Uses the exact same invariant helpers from reference-runtime/src/evidence.mjs
+ * so offline contract validation and L2 runtime enforcement can never drift apart.
+ *
+ * Usage:
+ *   node scripts/validate-contracts.mjs <type> <json-file> [extra-file]
  *
  * Supported types:
  *   project-config | task-spec | clarifications | case-plan | stage-output | delivery-report
+ *   (For case-plan, you may optionally pass a task-spec.json as the 3rd argument to run assertCasePlan().)
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { assertCasePlan, flowFor, sourcesDigest } from '../reference-runtime/src/evidence.mjs';
 
 const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -19,6 +24,13 @@ const CASE_ID = /^CASE-[0-9]{2,4}$/;
 
 function assert(cond, msg, errors) {
   if (!cond) errors.push(msg);
+}
+
+function validateEvidenceRef(ref, label, errors) {
+  assert(ref && typeof ref === 'object', `${label} must be an object`, errors);
+  if (!ref || typeof ref !== 'object') return;
+  assert(typeof ref.path === 'string' && ref.path.length > 0 && !ref.path.startsWith('/'), `${label}.path must be a non-empty relative path`, errors);
+  assert(HEX64.test(ref.sha256 || ''), `${label}.sha256 must be a 64-char hex sha256`, errors);
 }
 
 function validateProjectConfig(data, errors) {
@@ -42,22 +54,49 @@ function validateProjectConfig(data, errors) {
 }
 
 function validateTaskSpec(data, errors) {
-  const required = ['id', 'platformId', 'title', 'mode', 'root', 'sources', 'workspaces', 'requirements', 'targets', 'roles', 'destination', 'decisionActor', 'sessions', 'captures'];
+  const required = ['id', 'platformId', 'mode', 'root', 'sources', 'requirements', 'targets', 'destination', 'decisionActor'];
   for (const k of required) assert(data[k] !== undefined, `missing required field: ${k}`, errors);
-  assert(['full', 'commit', 'ui-human'].includes(data.mode), `invalid mode: ${data.mode}`, errors);
+
+  try {
+    flowFor(data.mode);
+  } catch (err) {
+    errors.push(`invalid mode: ${data.mode} (${err.message})`);
+  }
+
   assert(typeof data.root === 'string' && data.root.startsWith('/'), 'root must be an absolute path', errors);
+  assert(typeof data.decisionActor === 'string' && data.decisionActor.trim().length > 0, 'decisionActor must be a non-empty string', errors);
+  assert(typeof data.destination === 'string' && data.destination.trim().length > 0, 'destination must be a non-empty string', errors);
+
+  try {
+    sourcesDigest(data.sources);
+  } catch (err) {
+    errors.push(`invalid sources: ${err.message}`);
+  }
 
   const expectedPrefix = path.posix.join(data.root || '', 'workspace') + '/';
   for (const ws of data.workspaces || []) {
     const resolved = path.posix.normalize(ws.path || '');
     assert(resolved.startsWith(expectedPrefix), `workspace path escapes <root>/workspace/: ${ws.path}`, errors);
   }
+
+  assert(Array.isArray(data.requirements) && data.requirements.length > 0, 'requirements must be a non-empty array', errors);
   for (const req of data.requirements || []) {
     assert(REQ_ID.test(req.id || ''), `invalid requirement id: ${req.id}`, errors);
+    assert(Array.isArray(req.coverage) && req.coverage.length > 0, `requirement ${req.id} requires non-empty coverage[]`, errors);
+    for (const cov of req.coverage || []) {
+      assert(cov && typeof cov.layer === 'string' && cov.layer.length > 0, `requirement ${req.id} coverage item requires layer`, errors);
+    }
+  }
+
+  assert(Array.isArray(data.targets), 'targets must be an array', errors);
+  if (data.mode === 'full') {
+    assert((data.targets || []).length > 0, 'targets must be non-empty in full mode', errors);
   }
   for (const t of data.targets || []) {
-    assert(typeof t.spaceName === 'string' && t.spaceName.includes(data.id), `target.spaceName (${t.spaceName}) must be scoped to task.id (${data.id})`, errors);
+    assert(typeof t.id === 'string' && t.id.length > 0, 'target.id is required', errors);
+    assert(typeof t.environment === 'string' && t.environment.includes(data.id), `target.environment (${t.environment}) must be scoped to task.id (${data.id})`, errors);
   }
+
   const botIds = new Set();
   for (const [role, binding] of Object.entries(data.roles || {})) {
     assert(!botIds.has(binding.botId), `duplicate role botId for ${role}: ${binding.botId}`, errors);
@@ -87,35 +126,34 @@ function validateClarifications(data, errors) {
   }
 }
 
-function validateCasePlan(data, errors) {
-  assert(data.schemaVersion === '1.0', 'schemaVersion must be "1.0"', errors);
-  assert(Array.isArray(data.cases) && data.cases.length > 0, 'cases must be non-empty array', errors);
-  const caseIds = new Set();
-  for (const c of data.cases || []) {
+function validateCasePlan(data, errors, extraData) {
+  assert(Array.isArray(data) && data.length > 0, 'case-plan must be a non-empty CaseItem[] array matching reference-runtime assertCasePlan()', errors);
+  if (!Array.isArray(data)) return;
+  for (const c of data) {
     assert(CASE_ID.test(c.id || ''), `invalid case id: ${c.id}`, errors);
-    caseIds.add(c.id);
     assert(Array.isArray(c.steps) && c.steps.length > 0, `case ${c.id} must have >= 1 step`, errors);
     if (['ui_e2e', 'api_integration'].includes(c.layer)) {
       assert(Array.isArray(c.targets) && c.targets.length > 0, `case ${c.id} (${c.layer}) requires targets`, errors);
     }
   }
-  for (const obs of data.observations || []) {
-    assert(caseIds.has(obs.id), `observation references unknown case id: ${obs.id}`, errors);
-    assert(['passed', 'carried_forward', 'failed', 'blocked'].includes(obs.status), `invalid observation status for ${obs.id}: ${obs.status}`, errors);
-    if (obs.status === 'carried_forward') {
-      assert(obs.carriedFrom && typeof obs.carriedFrom.workKey === 'string' && HEX64.test(obs.carriedFrom.sourceDigest || ''),
-        `carried_forward observation ${obs.id} requires valid carriedFrom provenance`, errors);
+  if (extraData?.requirements) {
+    try {
+      assertCasePlan(extraData.requirements, data);
+    } catch (err) {
+      errors.push(`assertCasePlan failed: ${err.message}`);
     }
-    assert(Array.isArray(obs.assertions) && obs.assertions.length > 0, `observation ${obs.id} needs assertions`, errors);
-    assert(Array.isArray(obs.evidence) && obs.evidence.length > 0, `observation ${obs.id} needs evidence`, errors);
   }
 }
 
 function validateStageOutput(data, errors) {
-  for (const k of ['workKey', 'stage', 'outcome', 'summary']) {
+  for (const k of ['workKey', 'stage', 'outcome']) {
     assert(typeof data[k] === 'string' && data[k].length > 0, `missing required field: ${k}`, errors);
   }
-  assert(['architecture', 'development', 'review', 'deployment', 'validation', 'report'].includes(data.stage), `invalid stage: ${data.stage}`, errors);
+  assert(
+    ['architecture', 'approval', 'development', 'review', 'deployment', 'validation', 'human_acceptance', 'report'].includes(data.stage),
+    `invalid stage: ${data.stage}`,
+    errors,
+  );
   assert(['passed', 'failed', 'blocked'].includes(data.outcome), `invalid outcome: ${data.outcome}`, errors);
 
   if (data.outcome === 'blocked') {
@@ -125,16 +163,40 @@ function validateStageOutput(data, errors) {
     assert(['product', 'environment', 'tooling', 'contract'].includes(data.failureKind), 'outcome=failed requires valid failureKind', errors);
   }
   if (data.outcome === 'passed') {
-    assert(data[data.stage] && typeof data[data.stage] === 'object', `outcome=passed requires stage payload object: ${data.stage}`, errors);
-    if (data.stage === 'architecture' && data.architecture) {
-      assert(HEX64.test(data.architecture.designDocSha256 || ''), 'architecture.designDocSha256 must be 64-char hex', errors);
-    }
-    if (data.stage === 'review' && data.review) {
-      const blocking = (data.review.findings || []).filter((f) => ['critical', 'major'].includes(f.severity));
-      assert(blocking.length === 0, 'review outcome=passed cannot contain critical or major findings', errors);
-      for (const sha of Object.values(data.review.reviewedCommits || {})) {
-        assert(HEX40.test(sha), `invalid commit SHA in reviewedCommits: ${sha}`, errors);
+    if (data.stage === 'architecture') {
+      validateEvidenceRef(data.plan, 'plan', errors);
+      validateEvidenceRef(data.cases, 'cases', errors);
+    } else if (data.stage === 'development') {
+      try {
+        sourcesDigest(data.sources);
+      } catch (err) {
+        errors.push(`development.sources invalid: ${err.message}`);
       }
+      assert(Array.isArray(data.evidence) && data.evidence.length > 0, 'development requires evidence[]', errors);
+      for (const [i, ref] of (data.evidence || []).entries()) validateEvidenceRef(ref, `evidence[${i}]`, errors);
+    } else if (data.stage === 'review') {
+      assert(HEX64.test(data.sourceDigest || ''), 'review requires 64-char hex sourceDigest', errors);
+      assert(Array.isArray(data.evidence) && data.evidence.length > 0, 'review requires evidence[]', errors);
+      for (const [i, ref] of (data.evidence || []).entries()) validateEvidenceRef(ref, `evidence[${i}]`, errors);
+      const blocking = (data.findings || []).filter(f => ['critical', 'major'].includes(f.severity));
+      assert(blocking.length === 0, 'review outcome=passed cannot contain critical or major findings', errors);
+      if (data.revalidationImpact) {
+        assert(['scoped', 'full'].includes(data.revalidationImpact.mode), 'invalid revalidationImpact.mode', errors);
+        assert(typeof data.revalidationImpact.reason === 'string' && data.revalidationImpact.reason.length > 0, 'revalidationImpact.reason is required', errors);
+      }
+    } else if (data.stage === 'deployment') {
+      assert(Array.isArray(data.deployments) && data.deployments.length > 0, 'deployment requires deployments[]', errors);
+    } else if (data.stage === 'validation') {
+      assert(Array.isArray(data.results) && data.results.length > 0, 'validation requires results[]', errors);
+      for (const res of data.results || []) {
+        assert(CASE_ID.test(res.id || ''), `invalid case result id: ${res.id}`, errors);
+        if (res.status === 'carried_forward') {
+          assert(res.carriedFrom && typeof res.carriedFrom.workKey === 'string' && HEX64.test(res.carriedFrom.sourceDigest || ''), `carried_forward ${res.id} requires valid carriedFrom`, errors);
+        }
+        assert(Array.isArray(res.evidence) && res.evidence.length > 0, `result ${res.id} requires evidence[]`, errors);
+      }
+    } else if (data.stage === 'report') {
+      validateEvidenceRef(data.report, 'report', errors);
     }
   }
 }
@@ -167,15 +229,15 @@ const VALIDATORS = {
 };
 
 function main() {
-  const [type, filePath] = process.argv.slice(2);
+  const [type, filePath, extraFilePath] = process.argv.slice(2);
   if (!type || !filePath || !VALIDATORS[type]) {
-    console.error(`Usage: node scripts/validate-contracts.mjs <${Object.keys(VALIDATORS).join('|')}> <json-file>`);
+    console.error(`Usage: node scripts/validate-contracts.mjs <${Object.keys(VALIDATORS).join('|')}> <json-file> [extra-json-file]`);
     process.exit(1);
   }
-  const raw = fs.readFileSync(path.resolve(filePath), 'utf8');
-  const data = JSON.parse(raw);
+  const data = JSON.parse(fs.readFileSync(path.resolve(filePath), 'utf8'));
+  const extraData = extraFilePath ? JSON.parse(fs.readFileSync(path.resolve(extraFilePath), 'utf8')) : null;
   const errors = [];
-  VALIDATORS[type](data, errors);
+  VALIDATORS[type](data, errors, extraData);
   if (errors.length > 0) {
     console.error(`CONTRACT VALIDATION FAILED (${type} @ ${filePath}):`);
     for (const e of errors) console.error(`  - ${e}`);

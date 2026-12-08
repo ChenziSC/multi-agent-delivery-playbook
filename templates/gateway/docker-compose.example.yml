@@ -1,35 +1,45 @@
-# Reference Docker Compose layout separating L1 Gateway and L2/L3 Control Plane
-# Adapt image names/build contexts to your actual gateway (e.g. deepcoldy/botmux) and adapter repo.
+# Reference Docker Compose layout separating L1 Gateway and L2/L3 Reference Control Plane.
+#
+# Notes:
+# - `control-plane` runs the real, zero-dependency `reference-control-plane/src/server.mjs` in this repository.
+# - `gateway` defaults to a local mock L1 gateway for zero-credential smoke testing; for production Feishu/WeCom/Slack,
+#   replace the `gateway` service with your installed L1 gateway (e.g. deepcoldy/botmux + Admin HTTP Bridge)
+#   or prefer host-level `templates/systemd/` units on Linux dev machines.
 
 services:
   gateway:
     image: node:22-bookworm-slim
-    container_name: delivery-l1-gateway
-    working_dir: /srv/gateway
-    env_file:
-      - .env
+    container_name: delivery-l1-mock-gateway
+    working_dir: /srv/playbook
     volumes:
-      - ./gateway-app:/srv/gateway:ro
-      - delivery-state:/var/lib/multi-agent-delivery
+      - ../..:/srv/playbook:ro
     ports:
       - "127.0.0.1:${GATEWAY_ADMIN_PORT:-18780}:18780"
-    command: ["node", "dist/gateway.mjs", "--config", "/var/lib/multi-agent-delivery/botmux.config.json"]
+    command:
+      [
+        "node",
+        "-e",
+        "import('./reference-control-plane/src/mock-gateway.mjs').then(m => m.createMockGatewayServer().listen(18780, '0.0.0.0')).then(i => console.log('Mock L1 Gateway listening on', i.baseUrl))"
+      ]
     restart: unless-stopped
 
   control-plane:
     image: node:22-bookworm-slim
     container_name: delivery-l2-l3-control-plane
-    working_dir: /srv/control-plane
-    env_file:
-      - .env
+    working_dir: /srv/playbook
+    environment:
+      CONTROL_PLANE_PORT: "18790"
+      GATEWAY_BASE_URL: "http://gateway:18780"
+      DELIVERY_DB_PATH: "/var/lib/multi-agent-delivery/state.sqlite"
+      PLATFORM_ID: "${PLATFORM_ID:-acme-reference}"
     volumes:
-      - ./control-plane-app:/srv/control-plane:ro
+      - ../..:/srv/playbook:ro
       - delivery-state:/var/lib/multi-agent-delivery
     ports:
       - "127.0.0.1:${CONTROL_PLANE_PORT:-18790}:18790"
     depends_on:
       - gateway
-    command: ["node", "dist/server.mjs"]
+    command: ["node", "reference-control-plane/src/server.mjs"]
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:18790/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 10s

@@ -14,7 +14,7 @@
 3. **分级输出可定位 Findings**：
    - 每条缺陷必须附带精确的文件路径、行号与可复核证据，按 `critical` / `major` / `minor` / `nit` 分级：
      - 存在任意 `critical` 或 `major` 问题 → 必须返回 `outcome: "failed"`（`failureKind: "product"`），打回 Developer 修复；
-     - 无阻塞项 → 返回 `outcome: "passed"` 并记录 `reviewedCommits`。
+     - 无阻塞项 → 返回 `outcome: "passed"`，在顶层回传精确的 `sourceDigest` 与 `evidence[]`（若为验证返工复审，同时输出 `revalidationImpact`）。
 4. **复审闭环与增量复验影响面划定**：
    - Developer 修复推送新 Commit 后，需同时验证原缺陷已根治且未引入新回归。
    - 若本轮属于“真机验收失败后的返工复审”（`input.json` 带有上一轮验证基线），重点对照 `git diff <prevSha>..<currSha>`，并在通过时输出 `review.revalidationImpact`（`{ mode: "scoped" | "full", affectedCaseIds?, reason }`）：仅当改动严格收敛于局部模块且未波及公共底座时填 `"scoped"`，否则 Fail-Closed 填 `"full"`。

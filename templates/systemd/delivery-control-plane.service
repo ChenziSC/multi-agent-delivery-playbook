@@ -1,0 +1,16 @@
+[Unit]
+Description=Multi-Agent Delivery L2/L3 Reference Control Plane
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/multi-agent-delivery-playbook
+EnvironmentFile=%h/.config/multi-agent-delivery/control-plane.env
+ExecStart=/usr/bin/env node %h/multi-agent-delivery-playbook/reference-control-plane/src/server.mjs
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

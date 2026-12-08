@@ -1,27 +1,28 @@
 {
-  "workKey": "work_review_attempt_1",
+  "workKey": "task-20260601-order-filter:1:review:1:1",
   "stage": "review",
   "outcome": "failed",
   "failureKind": "product",
+  "sourceDigest": "214068770a7ec2587182149ce917e9819991edb645e7a93774c3d041a945e10a",
   "summary": "首轮独立审查发现 1 处 major 缺陷：后端在解析逗号分隔的 status 参数时未对枚举值做白名单校验，传入非法值会直接拼入数据库枚举查询并引发 500 报错，违背 REQ-01 契约，打回 Developer 修复。",
-  "review": {
-    "reviewedCommits": {
-      "acme/web-portal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "acme/order-api": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  "evidence": [
+    {
+      "path": "evidence/review-attempt-1.md",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    }
+  ],
+  "findings": [
+    {
+      "severity": "major",
+      "file": "internal/handler/order_list.go",
+      "line": 48,
+      "message": "parseStatuses() 未校验 status 枚举白名单；传入未知值（如 invalid_xyz）会透传到 PostgreSQL enum 字段触发 500，需显式校验并返回 400 INVALID_ORDER_STATUS，同时补齐对应单测。"
     },
-    "findings": [
-      {
-        "severity": "major",
-        "file": "internal/handler/order_list.go",
-        "line": 48,
-        "message": "parseStatuses() 未校验 status 枚举白名单；传入未知值（如 invalid_xyz）会透传到 PostgreSQL enum 字段触发 500，需显式校验并返回 400 INVALID_ORDER_STATUS，同时补齐对应单测。"
-      },
-      {
-        "severity": "minor",
-        "file": "src/pages/orders/hooks/useOrderStatusFilter.ts",
-        "line": 22,
-        "message": "URL 重复状态去重可使用 Set 简化，非阻断项。"
-      }
-    ]
-  }
+    {
+      "severity": "minor",
+      "file": "src/pages/orders/hooks/useOrderStatusFilter.ts",
+      "line": 22,
+      "message": "URL 重复状态去重可使用 Set 简化，非阻断项。"
+    }
+  ]
 }

@@ -4,16 +4,17 @@
   "title": "订单列表支持按支付与履约状态组合筛选",
   "mode": "full",
   "root": "/var/lib/multi-agent-delivery/tasks/task-20260601-order-filter",
+  "decisionActor": "ou_owner_alice",
+  "destination": "oc_chat_demo_order_filter",
+  "maxTurns": 40,
   "sources": [
     {
       "repository": "acme/web-portal",
-      "revision": "main",
-      "resolvedCommit": "1111111111111111111111111111111111111111"
+      "revision": "1111111111111111111111111111111111111111"
     },
     {
       "repository": "acme/order-api",
-      "revision": "main",
-      "resolvedCommit": "2222222222222222222222222222222222222222"
+      "revision": "2222222222222222222222222222222222222222"
     }
   ],
   "workspaces": [
@@ -32,25 +33,30 @@
     {
       "id": "REQ-01",
       "description": "后端 GET /api/v1/orders 支持 status 查询参数（支持多选逗号分隔），非法状态值返回 400 而非 500。",
-      "coverage": "automated_e2e"
+      "coverage": [
+        { "layer": "api_integration", "target": "order-api" },
+        { "layer": "ui_e2e", "target": "web-portal" }
+      ]
     },
     {
       "id": "REQ-02",
       "description": "前端订单列表页新增状态多选筛选器，并将选中状态同步至 URL Query，刷新页面保持筛选结果。",
-      "coverage": "automated_e2e"
+      "coverage": [
+        { "layer": "ui_e2e", "target": "web-portal" }
+      ]
     }
   ],
   "targets": [
     {
-      "applicationId": "web-portal",
+      "id": "web-portal",
       "repository": "acme/web-portal",
-      "spaceName": "preview-task-20260601-order-filter",
+      "environment": "preview-task-20260601-order-filter",
       "previewBaseUrl": "https://preview-task-20260601-order-filter.example.com"
     },
     {
-      "applicationId": "order-api",
+      "id": "order-api",
       "repository": "acme/order-api",
-      "spaceName": "preview-task-20260601-order-filter",
+      "environment": "preview-task-20260601-order-filter",
       "previewBaseUrl": "https://api-preview-task-20260601-order-filter.example.com"
     }
   ],
@@ -61,14 +67,6 @@
     "reviewer": { "botId": "bot_reviewer_app", "model": "high-reasoning-independent" },
     "validator": { "botId": "bot_validator_app", "model": "multimodal-verifier" },
     "incident": { "botId": "bot_incident_app", "model": "high-reasoning" }
-  },
-  "destination": {
-    "channelId": "oc_chat_demo_order_filter",
-    "provider": "feishu"
-  },
-  "decisionActor": {
-    "allowedActorIds": ["user_owner_alice"],
-    "allowLeaderProxy": true
   },
   "sessions": {
     "leader": "sess_order_filter_leader",

@@ -13,7 +13,7 @@
 4. **修复回流（Review / Validation 打回）**：
    - 收到 Reviewer 的 `critical/major` 缺陷清单或 Validator 的 `failureKind: "product"` 失败证据时，先复现并定位根因，再增量修复、重跑本地校验并推送新 Commit，禁止绕过或删除失败断言。
 5. **预览部署（仅 `full` 模式 `deployment` 阶段）**：
-   - 触发目标隔离预览环境（Vercel / Docker / K8s / CI Pipeline）的部署并等待终态；若同目标已存在相同 Commit 的成功 Run 且当下实时探活就绪（例如升 `revision` 无改动或多仓返工未改仓），直接复用既有 Run 免重跑流水线，回报 `runId`、`commit` 与 `previewUrl`（最终由 L3 `readDeployments` + `readPreview` 双盲核验）。
+   - 触发目标隔离预览环境（Vercel / Docker / K8s / CI Pipeline）的部署并等待终态；若同目标已存在相同 Commit 的成功 Run 且当下实时探活就绪（例如升 `revision` 无改动或多仓返工未改仓），直接复用既有 Run 免重跑流水线，在 `output.json` 顶层回报 `deployments: [{ id, runId }]`（由 L3 `readDeployments` 在 `full` 模式下做部署终态与 `X-Runtime-Identity` 双盲核验；`ui-human` 模式由 `readPreview` 核验）。
 
 ## 严格禁止
 - **禁止**以 `--no-verify` 等方式绕过预提交钩子或删改已有有效测试用例来伪造通过。

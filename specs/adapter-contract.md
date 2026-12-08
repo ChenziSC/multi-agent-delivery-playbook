@@ -1,6 +1,8 @@
-# L2 ↔ L3 通用 Adapter 契约（10 方法规范）
+# L2 ↔ L3 通用 Adapter 契约（权威规范，与 `reference-runtime/` 严格 1:1 对齐）
 
-> **核心结论**：L2 状态机内核保持 **100% 业务无关、平台无关**；任何特定组织或业务平台的差异（Git 托管、云文档、CI/Preview 部署、测试环境对账、通知播报）全部收敛在 L3 实现的一个 `DeliveryAdapter` 对象中。只要实现本文档定义的 **10 个标准方法**，新平台即可直接复用整个 L2 确定性编排引擎。
+> **核心结论**：L2 状态机内核（[reference-runtime/src/runtime.mjs](../reference-runtime/src/runtime.mjs)）保持 **100% 业务无关、平台无关**；所有平台差异（Git 托管、云文档、CI/Preview 部署、运行身份探活、增量复验规划、最终报告投递）收敛在 L3 实现的一个 `DeliveryAdapter` 对象中。
+>
+> 本文档、JSON Schema 与 [templates/adapter-skeleton/adapter.ts](../templates/adapter-skeleton/adapter.ts) 均以 **`reference-runtime/` 为唯一权威契约（Single Source of Truth）**，保证模板骨架可直接注入 `new DeliveryRuntime({ database, gateway, adapter })` 运行。
 
 ---
 
@@ -10,194 +12,253 @@ L2 内核只接受三个依赖注入对象，不直接 `import` 任何外部平�
 
 ```ts
 export interface DeliveryRuntimeDeps {
-  /** SQLite WAL 持久化引擎（tasks / work / operations 三表） */
-  database: StateDatabase;
-  /** L1 协作网关客户端（实现 gateway-primitives.md 的 5 大原语） */
+  /** SQLite WAL 持久化路径（或 ':memory:'） */
+  database: string;
+  /** L1 协作网关客户端（实现 dispatch / result / interrupt） */
   gateway: GatewayClient;
-  /** L3 平台适配器（实现本规范的 10 个核心方法） */
+  /** L3 平台适配器（实现本规范的 DeliveryAdapter 契约） */
   adapter: DeliveryAdapter;
 }
 
-export function createDeliveryRuntime(deps: DeliveryRuntimeDeps): DeliveryRuntime;
+export class DeliveryRuntime {
+  constructor(deps: DeliveryRuntimeDeps);
+}
 ```
+
+> **L2 与 L3 职责划分说明（关于状态播报 `deliverStatus`）**：
+> L2 内核只负责确定性状态迁移与证据核验，**不直接调用群聊进度播报**。状态变更播报（进阶段通知、阻塞卡片、恢复提醒）由 **L3 控制面调度循环** 在每次 `runtime.tick(taskId)` 观察到 `stage / status / issue` 变化后，通过 L1 网关 `POST /gateway/messages/send` 幂等发送（详见 [reference-control-plane/](../reference-control-plane/)）。
 
 ---
 
-## 2. 10 方法契约总览
+## 2. 方法调用全生命周期总览
 
 ```mermaid
 flowchart TB
-    A["1. platformId<br/>平台唯一标识"] --> B["3. verifySources<br/>核验基线分支与 Commit"]
-    B --> C["4. checkInputs<br/>3 维预检澄清门禁"]
-    C --> D["5. sealInputs<br/>封存需求与澄清快照"]
-    D --> E["6. prepare<br/>创建隔离 Worktree 与任务目录"]
-    E --> F["7. readDecision / 8. retireDecision?<br/>读取审批卡裁决 / 收回旧卡"]
-    F --> G["9. readDeployments<br/>独立查询部署平台终态与目标 SHA"]
-    G --> H["10. readPreview<br/>核验目标环境运行身份探针"]
-    H --> I["11. deliverReport<br/>回读校验并发布交付报告"]
-    L2["贯穿全程：2. deliverStatus<br/>向群聊/外部系统播报状态快照"] -.-> A
+    A["platformId<br/>平台唯一标识"] --> B["1. verifySources(spec, sources)<br/>核验基线/开发提交可达与合法"]
+    B --> C["2. checkInputs(task)<br/>每 tick 门禁：是否存在未消费用户输入"]
+    C --> D["3. prepare(task, { key, input, output, revalidation? })<br/>准备工作区并返回静音派单 { actor, request }"]
+    D --> E["4. readDecision(task, work, expected)<br/>读取原生审批/人工终验回执<br/>5. retireDecision?(task, work) 取消/修订时收回旧卡"]
+    E --> F["6. readDeployments(task, proposals)<br/>full 模式：独立对账部署终态 + X-Runtime-Identity 探活"]
+    E -.->|"ui-human 模式"| G["7. readPreview?(task, proposal, sources)<br/>核验预览 URL 与运行身份"]
+    F --> H["8. planRevalidation?(task, baseline)<br/>同 revision 验证返工后的 Fail-Closed 增量复验规划"]
+    H --> I["9. sealInputs(task) + 10. deliverReport(task, ctx)<br/>封存输入快照，幂等发布报告并回读校验"]
 ```
-
-*(注：`platformId` 为只读属性，外加 10 个核心方法，其中 `retireDecision` 为可选方法。)*
 
 ---
 
-## 3. 方法逐项精确定义（TypeScript 风格伪代码，语言无关）
+## 3. 方法逐项精确定义（TypeScript 签名与 `runtime.mjs` 严格一致）
 
 ```ts
+export interface EvidenceRef {
+  /** 相对于 task.root 的路径（禁止绝对路径与软链接逃逸） */
+  path: string;
+  /** 文件完整字节的 64 位小写 SHA-256 */
+  sha256: string;
+}
+
+export interface SourceSpec {
+  repository: string;
+  revision: string;
+}
+
+export interface DispatchRequest {
+  target: {
+    botId: string;
+    sessionId: string;
+  };
+  options: {
+    idempotencyKey: string;
+    visibility?: 'silent';
+  };
+  prompt?: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface ExpectedDecision {
+  requestId: string;
+  subjectDigest: string;
+  actorId: string;
+}
+
+export interface DecisionReceipt {
+  state: 'pending' | 'answered';
+  requestId: string;
+  subjectDigest: string;
+  actorId: string;
+  receiptId?: string;
+  answer?: 'approve' | 'reject';
+  feedback?: {
+    comment?: string;
+    evidence: EvidenceRef;
+  };
+}
+
+export interface DeploymentRun {
+  /** 对应 TaskSpec.targets[].id */
+  id: string;
+  runId: string;
+  status: 'succeeded' | 'failed' | 'running';
+  /** 必须等于 TaskSpec.targets[].environment */
+  environment: string;
+  /** 必须等于 sourcesDigest(facts.development.sources) */
+  sourceDigest: string;
+  /** 部署平台查询快照 + X-Runtime-Identity 探活证据 */
+  evidence: EvidenceRef[];
+}
+
+export interface RevalidationPlan {
+  mode: 'scoped' | 'full';
+  requiredCaseIds: string[];
+  carriedForwardCaseIds: string[];
+  reason: string;
+}
+
 export interface DeliveryAdapter {
-  /** 平台唯一标识（如 "github-feishu-saas"、"gitlab-wecom-erp"），写入 TaskSpec.platformId */
+  /** 平台唯一标识（如 "acme-saas"），必须等于 TaskSpec.platformId */
   readonly platformId: string;
 
   /**
-   * [方法 1] 播报任务状态变化（进阶段、阻塞、驳回、完成）
-   * 要求：基于 operationKey 幂等；失败不应破坏 L2 数据库事务，由 operations 表重试。
+   * [1] 核验基线或开发产出的 sources 仓库与 revision 合法可达
+   * 返回 false 时 L2 拒绝 create / revise / development 推进。
    */
-  deliverStatus(ctx: AdapterContext, event: StatusEvent): Promise<DeliveryReceipt>;
+  verifySources(spec: TaskSpec, sources: SourceSpec[]): Promise<boolean>;
 
   /**
-   * [方法 2] 核验目标仓库与基线版本（revision / commit SHA）合法且可达
-   * 要求：拒绝不存在的仓库、无效分支或权限不足的目标；返回归一化后的精确 sourcesDigest。
+   * [2] 每次 tick 前后调用：检查是否存在尚未被消费的高优用户输入或前置澄清未闭环
+   * 返回 false 时 L2 抛出 unconsumed_user_input 并暂停推进。
    */
-  verifySources(ctx: AdapterContext, sources: SourceSpec[]): Promise<VerifiedSourcesResult>;
+  checkInputs(task: TaskRecord): Promise<boolean>;
 
   /**
-   * [方法 3] 前置输入与澄清完整度硬门禁（Architecture 进入审批/开发前调用）
-   * 返回：true 表示所有必查维度已闭环且无未决高优分歧；false 表示阻断推进，需返回澄清。
+   * [3] report 阶段交付前调用：封存并确认全部用户输入/需求快照已闭合无遗漏
    */
-  checkInputs(ctx: AdapterContext, task: TaskSpec): Promise<boolean>;
+  sealInputs(task: TaskRecord): Promise<boolean>;
 
   /**
-   * [方法 4] 封存需求基线与澄清结论（锁定不可变快照与 SHA-256 摘要）
-   * 返回：true 表示封存成功并持久化；false 表示快照缺失或校验失败，拒绝进入后续阶段。
+   * [4] 为当前阶段准备工作环境（如首次按需创建隔离 worktree）并构造网关静音派单体
+   * 不变量：
+   * - 返回的 actor 必须严格等于 request.target.botId；
+   * - review 阶段的 actor 不得等于 development 阶段的 actor（物理独立审查）。
    */
-  sealInputs(ctx: AdapterContext, task: TaskSpec): Promise<boolean>;
+  prepare(
+    task: TaskRecord,
+    context: {
+      key: string;
+      input: EvidenceRef;
+      output: string;
+      revalidation?: RevalidationPlan;
+    },
+  ): Promise<{ actor: string; request: DispatchRequest }>;
 
   /**
-   * [方法 5] 为任务准备物理隔离的工作区（Git Worktree / 容器沙箱）与目录骨架
-   * 要求：所有工作区路径必须严格位于 <task.root>/workspace/ 之内，支持重入幂等。
-   */
-  prepare(ctx: AdapterContext, task: TaskSpec): Promise<PreparedWorkspaceResult>;
-
-  /**
-   * [方法 6] 读取人类对当前方案/修订版本的最终裁决
-   * 要求：必须校验裁决人属于 task.decisionActor 授权集合，仅返回强类型枚举。
+   * [5] approval / human_acceptance 阶段调用：独立读取人类审批卡裁决回执
+   * 仅当 state === 'answered' 且 requestId/subjectDigest/actorId 与 expected 全匹配时放行；
+   * 若 answer === 'reject' 且附带 feedback.evidence，L2 自动触发 revise() 升版重议。
    */
   readDecision(
-    ctx: AdapterContext,
-    task: TaskSpec,
-    decisionKey: string,
-  ): Promise<DecisionResult>; // { status: 'pending' } | { status: 'decided', decision: 'approve' | 'reject', actorId, comment, decidedAt }
+    task: TaskRecord,
+    work: WorkRecord,
+    expected: ExpectedDecision,
+  ): Promise<DecisionReceipt>;
 
   /**
-   * [方法 7 · 可选] 当方案修订或任务重置时，失效/置灰旧版审批卡，防止误点旧卡
+   * [6 · 可选] 任务取消或 revise() 时失效/置灰旧审批卡，防止误点过期按钮
    */
-  retireDecision?(
-    ctx: AdapterContext,
-    task: TaskSpec,
-    decisionKey: string,
-    reason: string,
-  ): Promise<void>;
+  retireDecision?(task: TaskRecord, work: WorkRecord): Promise<void>;
 
   /**
-   * [方法 8] 独立查询真实部署系统（CI/CD、Vercel、Docker/K8s 等）的部署记录与终态
-   * 要求：不信任 Agent 自述，直接查询平台真实接口返回实际部署 Commit SHA 与环境地址。
+   * [7 · Phase 2 full 模式] 独立对账部署平台真实终态 + 目标环境运行身份（X-Runtime-Identity）
+   * 重要说明：full 模式下 L2 在 deployment 阶段调用本方法，不会再单独调用 readPreview；
+   * 因此本方法必须同时完成「部署平台 Commit 对账」与「目标环境 X-Runtime-Identity 探活」
+   * （或复查同 Commit 既已就绪的现网环境实现零等待复用），并把探活快照放入 evidence[]。
    */
   readDeployments(
-    ctx: AdapterContext,
-    task: TaskSpec,
-    expectedCommits: Record<string, string>,
-  ): Promise<DeploymentAuditResult>;
+    task: TaskRecord,
+    proposals: Array<{ id: string; runId?: string; previewUrl?: string }>,
+  ): Promise<DeploymentRun[]>;
 
   /**
-   * [方法 9] 探测预览环境的运行身份探针（X-Runtime-Identity），校验 5 要素是否就绪
-   * 要求：核对 commit、application_id、environment、artifact_id 与非脏构建，防“测到旧版本”。
+   * [8 · ui-human 模式] development 阶段完成后，核验供人工终验的预览 URL 与运行身份
    */
-  readPreview(
-    ctx: AdapterContext,
-    task: TaskSpec,
-    deployments: DeploymentAuditResult,
-  ): Promise<PreviewReadinessResult>;
+  readPreview?(
+    task: TaskRecord,
+    proposal: { url?: string; environment?: string } | undefined,
+    sources: SourceSpec[],
+  ): Promise<{ url: string; sourceDigest: string; evidence: EvidenceRef[] }>;
 
   /**
-   * [方法 9.5 · 可选] 同 revision 验证返工后的 Fail-Closed 增量复验规划器
-   * 要求：基于真实 git diff(prevSha..currSha)、高危共享路径熔断表、CasePlan.scopePaths
-   * 与独立 Reviewer 的 revalidationImpact，输出 { mode: 'scoped' | 'full', requiredCaseIds, carriedForwardCaseIds, reason }。
+   * [9 · 可选] 同 revision 验证返工后的 Fail-Closed 增量复验规划器
+   * 基于 git diff(baseline.sources..current.sources)、高危共享路径熔断表、
+   * CasePlan.scopePaths 与 Reviewer.revalidationImpact 计算 requiredCaseIds 与 carriedForwardCaseIds。
    */
   planRevalidation?(
-    task: TaskSpec,
+    task: TaskRecord,
     previousValidationBaseline: ValidationBaseline,
-  ): Promise<RevalidationPlan>;
+  ): Promise<RevalidationPlan | null>;
 
   /**
-   * [方法 10] 发布最终交付报告（云文档 / PR Summary / 群卡片）并执行“发布后回读”校验
-   * 要求：必须先校验产物清单与媒体上限，写入外部文档后回读内容完整性，返回持久 URL 与版本号。
+   * [10] report 阶段调用：发布最终交付报告并执行发布后回读校验
+   * 必须通过入参 operation(opKey, request, { execute, reconcile }) 包装外部写入，
+   * 确保网络丢回执时不重复发群，且返回 { ...expected, status: 'delivered', messageId }。
    */
   deliverReport(
-    ctx: AdapterContext,
-    task: TaskSpec,
-    report: DeliveryReportPayload,
-  ): Promise<DeliveredReportReceipt>;
+    task: TaskRecord,
+    context: {
+      report: Buffer;
+      expected: { destination: string; contentDigest: string; sourceDigest: string };
+      workKey: string;
+      operation: <T>(
+        opKey: string,
+        request: unknown,
+        handlers: {
+          execute: (req: unknown, key: string) => Promise<T>;
+          reconcile: (req: unknown, key: string) => Promise<T | null>;
+        },
+      ) => Promise<T>;
+    },
+  ): Promise<{
+    status: 'delivered';
+    messageId: string;
+    destination: string;
+    contentDigest: string;
+    sourceDigest: string;
+  }>;
 }
 ```
 
 ---
 
-## 4. 关键返回值类型与硬不变量
+## 4. 关键设计不变量与双盲对账说明
 
-### 4.1 为什么 `checkInputs` 和 `sealInputs` 严格返回 `Promise<boolean>`？
-
-- L2 状态机不关心你用什么文档系统（飞书文档、Notion、GitHub Issue 还是本地 Markdown），也不关心业务字段细节。
-- L2 只需要一个确定性的布尔门槛：
-  - `checkInputs === false` → 强制停留在澄清等待态，并读取结构化阻塞原因广播给人类；
-  - `sealInputs === false` → 拒绝签发下一阶段的 `input.json`，防止“未封版的需求边开发边漂移”。
-
-### 4.2 为什么 `readDecision` 只接受 `'approve' | 'reject'`？
-
-- 状态机的分支必须是封闭枚举，杜绝“大概同意 / 看起来行 / 先做着吧”这类模糊自然语言进入内核。
-- 如果用户回复了补充意见，L3 治理层将其识别为 `reject`（附带 `comment`）并触发架构修订循环，而非让状态机猜测意图。
-
-### 4.3 `prepare` 的路径安全不变量
-
-- `task.workspaces` 中的每个本地目录，必须通过路径规范化校验（`path.resolve` 后严格以 `${task.root}/workspace/` 为前缀）。
-- `task.targets` 中的隔离环境名必须与任务唯一标识保持确定性映射（如 `spaceName === task.id` 或带任务哈希后缀），彻底杜绝多任务复用同一分支或同一预览环境。
-
-### 4.4 `readDeployments` 与 `readPreview` 的双盲对账不变量
+### 4.1 为什么 `full` 模式由 `readDeployments` 一体化完成“部署对账 + 探针验真”？
 
 ```mermaid
 sequenceDiagram
     participant Dev as Developer / CI
-    participant L2 as L2 状态机
-    participant L3 as L3 Adapter
+    participant L2 as L2 DeliveryRuntime
+    participant L3 as L3 Adapter.readDeployments
     participant Plat as 部署平台 API
     participant Env as 预览环境探针
 
-    Dev-->>L2: output.json 声明 "已部署 commit abc1234"
-    L2->>L3: readDeployments(expected={web: abc1234})
-    L3->>Plat: 查询真实部署记录
-    Plat-->>L3: 真实 deployedCommit = abc1234, url = https://preview-101.example.com
-    L2->>L3: readPreview(url, expected={web: abc1234})
-    L3->>Env: GET /_runtime/identity (或读取响应头 X-Runtime-Identity)
-    Env-->>L3: { commit: "abc1234", dirty: false, environment: "preview-101" }
-    L3-->>L2: ready = true（双盲一致，放行进入 Validation）
+    Dev-->>L2: output.json 声明 deployments: [{ id, runId }]
+    L2->>L3: readDeployments(task, proposals)
+    L3->>Plat: 查询真实部署记录（或检查同 Commit 已有成功 Run）
+    Plat-->>L3: deployedCommit == expected, environment == preview-101
+    L3->>Env: GET /_runtime/identity (连续 >= 3 次采样)
+    Env-->>L3: { commit, dirty: false, environment, artifact_id }
+    L3-->>L2: DeploymentRun[] (含部署与探活 evidence SHA-256)
+    L2->>L2: assertDeployments() 通过后放行进入 Validation
 ```
 
-> **反作弊要点**：即使 Agent 在 `output.json` 里伪造了“部署成功”，只要 `readDeployments` 查不到真实成功记录，或 `readPreview` 探测到的实际进程 `commit` 与 `expectedCommits` 不一致，L2 都会直接拦截推进并报错。
+- **同 Commit 现网就绪复用**：如果上一轮开发代码无改动（`sourcesDigest` 未变），`readDeployments` 可先探测目标环境 `X-Runtime-Identity` 确认在线进程已是该 Commit 且 `dirty === false`，直接复用既有成功 `runId` 跳过重复构建，同时保持 100% 证据闭环。
+- **`ui-human` 模式为什么单独调 `readPreview`**：因为 `ui-human` 流程没有 `deployment` 和 `validation` 阶段，直接在 `development` 结束后通过 `readPreview(task, value.preview, value.sources)` 校验人工即将打开的预览地址与版本一致。
 
----
+### 4.2 为什么 `readDecision` 强绑定 `requestId + subjectDigest + actorId`？
 
-## 5. 标准错误码体系（供 L2 决定重试或阻塞）
+- `decisionFor(task)` 把 `(task.id, task.revision, task.stage, subjectDigest, task.spec.decisionActor)` 哈希为唯一 `requestId`。
+- 只要文档或方案内容发生 1 字节改动，`subjectDigest` 立刻变化，旧审批卡回执会被 `assertDecision` 自动拒收，杜绝“批了 A 版本却跑去开发 B 版本”。
 
-L3 Adapter 抛出异常时应附带标准 `AdapterErrorCode`，使 L2 能做确定性分流：
+### 4.3 `deliverReport` 为什么必须走 `operation({ execute, reconcile })`？
 
-| 错误码 | 含义 | L2 默认处理动作 |
-|---|---|---|
-| `TRANSIENT_NETWORK_ERROR` | 上游 API 超时、5xx、限流 | 指数退避自动重试（记录在 `operations` 表） |
-| `AUTH_EXPIRED` | Git / 云文档 / IM / 部署平台凭证过期 | 标记 `blocked`（`kind: "auth"`），通知人工刷新授权 |
-| `SOURCE_NOT_FOUND` | 仓库、基线分支或 Commit 不存在 | 立即失败并中止初始化 |
-| `WORKSPACE_CONFLICT` | 路径越界或目标分支/环境被其他任务占用 | 触发并发隔离拒绝，禁止覆写 |
-| `CLARIFICATION_INCOMPLETE` | `clarifications.json` 存在未决高优项或缺少必查维度 | 阻断流转，退回 Leader 发起人工澄清 |
-| `DOCUMENT_TAMPERED` | 方案或需求快照 SHA-256 与封存值不一致 | 立即阻断，要求重新审批 |
-| `DEPLOYMENT_MISMATCH` | 部署平台实际 Commit 与待验 Commit 不一致 | 阻断验收，要求重新触发部署 |
-| `RUNTIME_IDENTITY_MISMATCH` | 预览环境在线进程的 `X-Runtime-Identity` 与目标版本不符 | 阻断验收，避免“测到旧版本” |
-| `REPORT_READBACK_FAILED` | 交付报告发布后回读校验失败（缺失关键段落或链接失效） | 阻断终态，阻止提前释放并发锁 |
+- 发送群消息或发布云文档属于**不可自动回滚的外部副作用**。
+- 如果 `execute` 实际写入成功但 HTTP 响应因 `ECONNRESET` 丢失，`operations` 表会处于 `pending`；下次 `tick` 不会盲目重发 `execute`，而是执行 `reconcile` 去上游查重确认是否已送达，彻底消灭重复发报告。

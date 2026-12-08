@@ -2,18 +2,18 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.org/multi-agent-delivery-playbook/schemas/stage-output.schema.json",
   "title": "Stage Execution Output (output.json)",
-  "description": "Immutable machine-validated output written by a role agent at the end of a managed turn.",
+  "description": "Authoritative flat output.json contract consumed directly by reference-runtime DeliveryRuntime.",
   "type": "object",
-  "required": ["workKey", "stage", "outcome", "summary"],
+  "required": ["workKey", "stage", "outcome"],
   "properties": {
     "workKey": {
       "type": "string",
       "minLength": 1,
-      "description": "Unique work item key issued by L2 input.json."
+      "description": "Exact workKey issued in input.json."
     },
     "stage": {
       "type": "string",
-      "enum": ["architecture", "development", "review", "deployment", "validation", "report"]
+      "enum": ["architecture", "approval", "development", "review", "deployment", "validation", "human_acceptance", "report"]
     },
     "outcome": {
       "type": "string",
@@ -27,7 +27,7 @@
     "failureKind": {
       "type": "string",
       "enum": ["product", "environment", "tooling", "contract"],
-      "description": "Required when outcome is failed; 'product' routes back to Developer with structured defect list."
+      "description": "Required when outcome === 'failed'; 'product' in review/validation triggers automated repair back to development."
     },
     "blocker": {
       "type": "object",
@@ -42,7 +42,6 @@
         },
         "batch": {
           "type": "array",
-          "description": "Optional structured batch of questions when kind === 'clarification'.",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -57,140 +56,166 @@
         }
       }
     },
-    "architecture": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["designDocPath", "designDocSha256", "clarificationsPath", "casePlanPath"],
-      "properties": {
-        "designDocPath": { "type": "string", "minLength": 1 },
-        "designDocSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-        "clarificationsPath": { "type": "string", "minLength": 1 },
-        "casePlanPath": { "type": "string", "minLength": 1 }
-      }
+    "plan": {
+      "$ref": "#/$defs/evidenceRef",
+      "description": "Architecture stage: SHA-256 reference to the technical design document inside task.root."
     },
-    "development": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["commits", "pullRequests", "localChecks"],
-      "properties": {
-        "commits": {
-          "type": "object",
-          "minProperties": 1,
-          "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
-        },
-        "pullRequests": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["repository", "url", "headCommit"],
-            "properties": {
-              "repository": { "type": "string" },
-              "url": { "type": "string", "format": "uri" },
-              "headCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
-            }
-          }
-        },
-        "localChecks": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["command", "passed"],
-            "properties": {
-              "command": { "type": "string" },
-              "passed": { "type": "boolean" }
-            }
-          }
+    "cases": {
+      "$ref": "#/$defs/evidenceRef",
+      "description": "Architecture stage: SHA-256 reference to the CasePlan JSON array file inside task.root."
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Development stage: updated repository commit SHAs produced by Developer.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["repository", "revision"],
+        "properties": {
+          "repository": { "type": "string", "minLength": 1 },
+          "revision": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
         }
       }
     },
-    "review": {
+    "preview": {
       "type": "object",
-      "additionalProperties": false,
-      "required": ["reviewedCommits", "findings"],
+      "description": "Development stage (ui-human mode): preview proposal passed to adapter.readPreview().",
       "properties": {
-        "reviewedCommits": {
-          "type": "object",
-          "minProperties": 1,
-          "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
-        },
-        "revalidationImpact": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["mode", "reason"],
-          "description": "Optional on initial review; recommended when reviewing a repair after validation failure so L3 can compute Fail-Closed scoped re-validation.",
-          "properties": {
-            "mode": { "type": "string", "enum": ["scoped", "full"] },
-            "affectedCaseIds": {
-              "type": "array",
-              "items": { "type": "string", "pattern": "^CASE-[0-9]{2,4}$" }
-            },
-            "reason": { "type": "string", "minLength": 1 }
-          }
-        },
-        "findings": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["severity", "file", "message"],
-            "properties": {
-              "severity": { "type": "string", "enum": ["critical", "major", "minor", "nit"] },
-              "file": { "type": "string" },
-              "line": { "type": "integer", "minimum": 1 },
-              "message": { "type": "string" }
-            }
-          }
+        "url": { "type": "string", "format": "uri" },
+        "environment": { "type": "string" }
+      }
+    },
+    "sourceDigest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Review stage: deterministic sourcesDigest(facts.development.sources) proving exact commits reviewed."
+    },
+    "findings": {
+      "type": "array",
+      "description": "Review stage: structured defect findings; passed review must contain zero critical/major findings.",
+      "items": {
+        "type": "object",
+        "required": ["severity", "file", "message"],
+        "properties": {
+          "severity": { "type": "string", "enum": ["critical", "major", "minor", "nit"] },
+          "file": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "message": { "type": "string" }
         }
       }
     },
-    "deployment": {
+    "revalidationImpact": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["deployedTargets"],
+      "required": ["mode", "reason"],
+      "description": "Review stage (repair rounds): optional reviewer opinion fed into adapter.planRevalidation() under Fail-Closed union.",
       "properties": {
-        "deployedTargets": {
+        "mode": { "type": "string", "enum": ["scoped", "full"] },
+        "affectedCaseIds": {
           "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "object",
-            "required": ["applicationId", "commit", "previewUrl", "runId"],
-            "properties": {
-              "applicationId": { "type": "string" },
-              "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
-              "previewUrl": { "type": "string", "format": "uri" },
-              "runId": { "type": "string" }
-            }
-          }
+          "items": { "type": "string", "pattern": "^CASE-[0-9]{2,4}$" }
+        },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    },
+    "deployments": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Deployment stage: target deployment proposals audited independently via adapter.readDeployments().",
+      "items": {
+        "type": "object",
+        "required": ["id", "runId"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "runId": { "type": "string", "minLength": 1 },
+          "environment": { "type": "string", "minLength": 1 },
+          "previewUrl": { "type": "string", "format": "uri" }
         }
       }
     },
-    "validation": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["runtimeIdentities", "observationsPath"],
-      "properties": {
-        "runtimeIdentities": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
+    "results": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Validation stage: per-case verification results checked by assertValidation().",
+      "items": {
+        "type": "object",
+        "required": ["id", "status", "sourceDigest", "casePlanDigest", "evidence"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^CASE-[0-9]{2,4}$" },
+          "status": { "type": "string", "enum": ["passed", "carried_forward", "failed", "blocked"] },
+          "sourceDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "casePlanDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "deploymentRuns": {
             "type": "object",
-            "required": ["applicationId", "commit", "environment", "dirty"],
+            "additionalProperties": { "type": "string", "minLength": 1 }
+          },
+          "carriedFrom": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["workKey", "sourceDigest"],
             "properties": {
-              "applicationId": { "type": "string" },
-              "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
-              "environment": { "type": "string" },
-              "dirty": { "type": "boolean" }
+              "workKey": { "type": "string", "minLength": 1 },
+              "sourceDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "deploymentRuns": {
+                "type": "object",
+                "additionalProperties": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/$defs/evidenceRef" }
+          },
+          "assertions": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "status", "evidence"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "status": { "type": "string", "enum": ["passed", "failed"] },
+                "evidence": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "$ref": "#/$defs/evidenceRef" }
+                }
+              }
             }
           }
-        },
-        "observationsPath": { "type": "string", "minLength": 1 }
+        }
       }
     },
     "report": {
+      "$ref": "#/$defs/evidenceRef",
+      "description": "Report stage: SHA-256 reference to the final delivery report artifact inside task.root."
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Stage-level SHA-256 evidence references (required for development, review, and failed product stages).",
+      "items": { "$ref": "#/$defs/evidenceRef" }
+    }
+  },
+  "$defs": {
+    "evidenceRef": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["reportPayloadPath"],
+      "required": ["path", "sha256"],
       "properties": {
-        "reportPayloadPath": { "type": "string", "minLength": 1 }
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^/]",
+          "description": "Relative path strictly inside task.root (no leading slash or symlink escape)."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
       }
     }
   },
@@ -204,57 +229,27 @@
       "then": { "required": ["failureKind"] }
     },
     {
-      "if": {
-        "properties": {
-          "stage": { "const": "architecture" },
-          "outcome": { "const": "passed" }
-        }
-      },
-      "then": { "required": ["architecture"] }
+      "if": { "properties": { "stage": { "const": "architecture" }, "outcome": { "const": "passed" } } },
+      "then": { "required": ["plan", "cases"] }
     },
     {
-      "if": {
-        "properties": {
-          "stage": { "const": "development" },
-          "outcome": { "const": "passed" }
-        }
-      },
-      "then": { "required": ["development"] }
+      "if": { "properties": { "stage": { "const": "development" }, "outcome": { "const": "passed" } } },
+      "then": { "required": ["sources", "evidence"] }
     },
     {
-      "if": {
-        "properties": {
-          "stage": { "const": "review" },
-          "outcome": { "const": "passed" }
-        }
-      },
-      "then": { "required": ["review"] }
+      "if": { "properties": { "stage": { "const": "review" }, "outcome": { "const": "passed" } } },
+      "then": { "required": ["sourceDigest", "evidence"] }
     },
     {
-      "if": {
-        "properties": {
-          "stage": { "const": "deployment" },
-          "outcome": { "const": "passed" }
-        }
-      },
-      "then": { "required": ["deployment"] }
+      "if": { "properties": { "stage": { "const": "deployment" }, "outcome": { "const": "passed" } } },
+      "then": { "required": ["deployments"] }
     },
     {
-      "if": {
-        "properties": {
-          "stage": { "const": "validation" },
-          "outcome": { "const": "passed" }
-        }
-      },
-      "then": { "required": ["validation"] }
+      "if": { "properties": { "stage": { "const": "validation" }, "outcome": { "const": "passed" } } },
+      "then": { "required": ["results"] }
     },
     {
-      "if": {
-        "properties": {
-          "stage": { "const": "report" },
-          "outcome": { "const": "passed" }
-        }
-      },
+      "if": { "properties": { "stage": { "const": "report" }, "outcome": { "const": "passed" } } },
       "then": { "required": ["report"] }
     }
   ]

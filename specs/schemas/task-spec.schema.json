@@ -2,40 +2,36 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.org/multi-agent-delivery-playbook/schemas/task-spec.schema.json",
   "title": "Delivery Task Specification (TaskSpec)",
-  "description": "Immutable task specification created at bootstrap and persisted in L2 SQLite tasks table.",
+  "description": "Authoritative TaskSpec accepted directly by reference-runtime DeliveryRuntime.create() and persisted in L2 SQLite tasks table.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "id",
     "platformId",
-    "title",
     "mode",
     "root",
     "sources",
-    "workspaces",
     "requirements",
     "targets",
-    "roles",
     "destination",
-    "decisionActor",
-    "sessions",
-    "captures"
+    "decisionActor"
   ],
   "properties": {
     "id": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9_-]{2,63}$",
-      "description": "Globally unique task identifier; must align with isolated target spaceName."
+      "description": "Globally unique task identifier; isolated preview target environments must scope to this task id."
     },
     "platformId": {
       "type": "string",
       "minLength": 1,
-      "description": "Platform adapter identifier (matches DeliveryAdapter.platformId)."
+      "description": "Platform adapter identifier (must match DeliveryAdapter.platformId)."
     },
     "title": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 200
+      "maxLength": 200,
+      "description": "Human-readable task title for summaries and delivery reports."
     },
     "mode": {
       "type": "string",
@@ -46,6 +42,23 @@
       "type": "string",
       "pattern": "^/",
       "description": "Absolute root directory dedicated to this task. All workspaces must reside under <root>/workspace/."
+    },
+    "decisionActor": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Authoritative human user ID (e.g. Leader-app-scoped OpenID) authorized to approve/reject designs and human acceptance."
+    },
+    "destination": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Target channel/chat ID where status summaries and the final delivery report are published."
+    },
+    "maxTurns": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 40,
+      "description": "Hard upper bound on L2 state machine sequence turns before pausing with turn_budget_exhausted."
     },
     "sources": {
       "type": "array",
@@ -63,34 +76,7 @@
           "revision": {
             "type": "string",
             "minLength": 1,
-            "description": "Baseline branch name, tag, or exact 40-char commit SHA."
-          },
-          "resolvedCommit": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{40}$",
-            "description": "Exact commit SHA resolved during verifySources."
-          }
-        }
-      }
-    },
-    "workspaces": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["repository", "path", "branch"],
-        "properties": {
-          "repository": { "type": "string", "minLength": 1 },
-          "path": {
-            "type": "string",
-            "pattern": "^/.+/workspace/.+",
-            "description": "Isolated git worktree path strictly inside <root>/workspace/."
-          },
-          "branch": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Dedicated task branch created exclusively for this task."
+            "description": "Exact 40-char commit SHA or verified baseline revision."
           }
         }
       }
@@ -101,7 +87,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "description", "coverage"],
+        "required": ["id", "coverage"],
         "properties": {
           "id": {
             "type": "string",
@@ -109,36 +95,73 @@
           },
           "description": { "type": "string", "minLength": 1 },
           "coverage": {
-            "type": "string",
-            "enum": ["automated_e2e", "unit_or_integration", "manual_human_check"],
-            "description": "How this requirement will be verified."
+            "type": "array",
+            "minItems": 1,
+            "description": "Required verification layers (and optional target IDs) that Architect's CasePlan must cover.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["layer"],
+              "properties": {
+                "layer": {
+                  "type": "string",
+                  "enum": ["ui_e2e", "api_integration", "unit", "manual"]
+                },
+                "target": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Optional target id matching TaskSpec.targets[].id."
+                }
+              }
+            }
           }
         }
       }
     },
     "targets": {
       "type": "array",
-      "description": "Deployment or preview target environments; empty allowed in commit mode.",
+      "description": "Deployment or preview target environments; empty array allowed in commit mode, non-empty required in full mode.",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["applicationId", "repository", "spaceName"],
+        "required": ["id", "environment"],
         "properties": {
-          "applicationId": { "type": "string", "minLength": 1 },
-          "repository": { "type": "string", "minLength": 1 },
-          "spaceName": {
+          "id": {
             "type": "string",
             "minLength": 1,
-            "description": "Isolated preview environment identifier; invariant: spaceName === task.id (or deterministic task-scoped namespace)."
+            "description": "Stable application/service target identifier referenced by CasePlan.targets[] and DeploymentRun.id."
           },
+          "environment": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Isolated preview environment identifier scoped to task.id (e.g. preview-<task.id>)."
+          },
+          "repository": { "type": "string", "minLength": 1 },
           "previewBaseUrl": { "type": "string", "format": "uri" }
+        }
+      }
+    },
+    "workspaces": {
+      "type": "array",
+      "description": "Optional L3 isolated worktree declarations (every path must stay strictly under <root>/workspace/).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["repository", "path", "branch"],
+        "properties": {
+          "repository": { "type": "string", "minLength": 1 },
+          "path": {
+            "type": "string",
+            "pattern": "^/.+/workspace/.+"
+          },
+          "branch": { "type": "string", "minLength": 1 }
         }
       }
     },
     "roles": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["leader", "architect", "developer", "reviewer"],
+      "description": "Optional L3 role-to-bot binding snapshot (all botIds must be physically distinct).",
       "properties": {
         "leader": { "$ref": "#/$defs/roleBinding" },
         "architect": { "$ref": "#/$defs/roleBinding" },
@@ -148,45 +171,14 @@
         "incident": { "$ref": "#/$defs/roleBinding" }
       }
     },
-    "destination": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["channelId"],
-      "properties": {
-        "channelId": { "type": "string", "minLength": 1 },
-        "threadId": { "type": "string" },
-        "provider": {
-          "type": "string",
-          "enum": ["feishu", "wecom", "slack", "discord", "github", "custom"]
-        }
-      }
-    },
-    "decisionActor": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["allowedActorIds"],
-      "properties": {
-        "allowedActorIds": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": { "type": "string", "minLength": 1 },
-          "description": "Human user IDs authorized to approve/reject designs and override blockers."
-        },
-        "allowLeaderProxy": {
-          "type": "boolean",
-          "default": false,
-          "description": "Whether explicit @Leader replies from allowedActorIds can proxy interactive card actions."
-        }
-      }
-    },
     "sessions": {
       "type": "object",
-      "description": "Per-role isolated L1 gateway session keys.",
+      "description": "Optional L3 per-role isolated L1 gateway session IDs.",
       "additionalProperties": { "type": "string", "minLength": 1 }
     },
     "captures": {
       "type": "array",
+      "description": "Optional L3 IM capture bindings.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -197,6 +189,11 @@
           "cursor": { "type": "string" }
         }
       }
+    },
+    "feedback": {
+      "type": "array",
+      "description": "Appended automatically by L2 revise() when human rejects approval/acceptance with structured evidence.",
+      "items": { "type": "object" }
     }
   },
   "$defs": {

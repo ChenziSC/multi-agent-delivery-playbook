@@ -33,10 +33,11 @@ for pat in "${GENERIC_PATTERNS[@]}"; do
   fi
 done
 
-# Check email addresses (only allow *@example.com and *@example.org if any)
+# Check email addresses (only allow *@example.com, *@example.org, *@github.com, and systemd template units like foo@bar.service/.timer)
 if grep -rnE --exclude-dir=.git --exclude="sanitize-check.sh" --exclude=".sanitize-blocklist.txt" \
   '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' . \
-  | grep -vE '@(example\.com|example\.org|github\.com)'; then
+  | grep -vE '@(example\.com|example\.org|github\.com)' \
+  | grep -vE '@[A-Za-z0-9._-]+\.(service|timer|socket)\b'; then
   echo "FAIL: Found non-example email address!"
   FAIL=1
 fi

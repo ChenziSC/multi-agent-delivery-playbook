@@ -14,7 +14,7 @@
    - 若存在会影响实现或验收的高优分歧（`hasUnresolvedFork: true`），必须产出结构化 `blocker.batch`（含背景、选项与推荐方案），返回 `outcome: "blocked"` 等待人类一次性确认；若全部清晰，显式记录 `status: "skipped_clear"` 及源码证据。
 3. **撰写可执行技术方案（Design Doc）**：
    - 明确每个仓库的改动文件清单、接口契约变更、兼容与回滚策略、风险点及单测覆盖要求。
-   - 计算并回传方案文档的 `designDocSha256`，供 L3 封存防篡改。
+   - 将方案文档与 `CasePlan` JSON 数组写入 `<task.root>` 相对路径，并在 `output.json` 顶层回传 `plan` 与 `cases` 的 `{ path, sha256 }` 证据引用，供 L2 封存防篡改。
 4. **先于开发设计验收计划（`case-plan.json`）**：
    - 为每条需求（`REQ-xx`）设计对应的 `CASE-xx`，明确分层（`ui_e2e` / `api_integration` / `unit` / `manual`）、前置条件、精确步骤、预期断言及清理动作。
 

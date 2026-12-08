@@ -1,0 +1,26 @@
+{
+  "plugin": "delivery-control-plane",
+  "cardActions": [
+    {
+      "actionId": "delivery.approve",
+      "description": "Approve sealed technical design or human preview acceptance",
+      "endpoint": "POST /gateway/cards/{requestId}/decision",
+      "requireAuthorizedActor": true,
+      "idempotent": true
+    },
+    {
+      "actionId": "delivery.reject",
+      "description": "Reject sealed design or preview with mandatory structured comment",
+      "endpoint": "POST /gateway/cards/{requestId}/decision",
+      "requireAuthorizedActor": true,
+      "requireComment": true,
+      "idempotent": true
+    },
+    {
+      "actionId": "delivery.resume",
+      "description": "Resume a paused task after resolving an external blocker or dispatch_unknown",
+      "endpoint": "POST /api/tasks/{taskId}/resume",
+      "requireAuthorizedActor": true
+    }
+  ]
+}

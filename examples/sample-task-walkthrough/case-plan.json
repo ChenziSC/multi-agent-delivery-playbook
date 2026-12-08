@@ -1,94 +1,45 @@
-{
-  "schemaVersion": "1.0",
-  "cases": [
-    {
-      "id": "CASE-01",
-      "title": "订单列表多选状态筛选并在刷新后保持 URL 同步",
-      "layer": "ui_e2e",
-      "requirements": ["REQ-01", "REQ-02"],
-      "targets": ["web-portal", "order-api"],
-      "group": "critical-path",
-      "preconditions": [
-        "使用隔离测试账号 qa-admin@example.com 登录预览环境",
-        "已通过 X-Runtime-Identity 校验 web-portal 与 order-api 运行目标 Commit"
-      ],
-      "cleanup": ["清除浏览器筛选查询参数并重置分页"],
-      "steps": [
-        {
-          "id": "S1",
-          "action": "打开 /orders 并在状态多选框中勾选 paid 与 shipped",
-          "expected": "URL 更新为 /orders?status=paid,shipped，列表仅展示 paid/shipped 状态订单"
-        },
-        {
-          "id": "S2",
-          "action": "执行页面硬刷新（page.reload()）",
-          "expected": "状态筛选器仍选中 paid 与 shipped，列表数据与刷新前一致"
-        }
-      ]
-    },
-    {
-      "id": "CASE-02",
-      "title": "后端 API 拒绝非法状态枚举返回 400",
-      "layer": "api_integration",
-      "requirements": ["REQ-01"],
-      "targets": ["order-api"],
-      "group": "edge-cases",
-      "preconditions": ["已携带有效测试账号认证头"],
-      "steps": [
-        {
-          "id": "S1",
-          "action": "请求 GET /api/v1/orders?status=paid,invalid_xyz",
-          "expected": "HTTP 400，响应体 code 为 INVALID_ORDER_STATUS，不触发 500 异常"
-        }
-      ]
-    }
-  ],
-  "observations": [
-    {
-      "id": "CASE-01",
-      "status": "passed",
-      "assertions": [
-        {
-          "id": "S1",
-          "status": "passed",
-          "evidence": "URL matched ?status=paid,shipped; 12 rendered rows all had badge in {paid, shipped}."
-        },
-        {
-          "id": "S2",
-          "status": "passed",
-          "evidence": "After reload, selected chips remained [paid, shipped] and API query included status=paid,shipped."
-        }
-      ],
-      "evidence": [
-        {
-          "type": "screenshot",
-          "path": "evidence/CASE-01-after-reload.png",
-          "note": "刷新后仍保留多选筛选态"
-        },
-        {
-          "type": "video",
-          "path": "evidence/CASE-01-walkthrough.mp4",
-          "note": "核心交互分段录屏（14 秒）"
-        }
-      ]
-    },
-    {
-      "id": "CASE-02",
-      "status": "passed",
-      "assertions": [
-        {
-          "id": "S1",
-          "status": "passed",
-          "evidence": "HTTP 400 with body {\"code\":\"INVALID_ORDER_STATUS\",\"message\":\"unsupported status: invalid_xyz\"}."
-        }
-      ],
-      "evidence": [
-        {
-          "type": "http_trace",
-          "path": "evidence/CASE-02-http-trace.json",
-          "note": "API 400 响应抓包"
-        }
-      ]
-    }
-  ]
-}
+[
+  {
+    "id": "CASE-01",
+    "title": "订单列表多选状态筛选并在刷新后保持 URL 同步",
+    "layer": "ui_e2e",
+    "requirements": ["REQ-01", "REQ-02"],
+    "targets": ["web-portal", "order-api"],
+    "group": "critical-path",
+    "scopePaths": ["acme/web-portal:src/pages/orders/", "acme/order-api:internal/handler/order_list.go"],
+    "preconditions": [
+      "使用隔离测试账号 qa-admin@example.com 登录预览环境",
+      "已通过 X-Runtime-Identity 校验 web-portal 与 order-api 运行目标 Commit"
+    ],
+    "cleanup": ["清除浏览器筛选查询参数并重置分页"],
+    "steps": [
+      {
+        "id": "S1",
+        "action": "打开 /orders 并在状态多选框中勾选 paid 与 shipped",
+        "expected": "URL 更新为 /orders?status=paid,shipped，列表仅展示 paid/shipped 状态订单"
+      },
+      {
+        "id": "S2",
+        "action": "执行页面硬刷新（page.reload()）",
+        "expected": "状态筛选器仍选中 paid 与 shipped，列表数据与刷新前一致"
+      }
+    ]
+  },
+  {
+    "id": "CASE-02",
+    "title": "后端 API 拒绝非法状态枚举返回 400",
+    "layer": "api_integration",
+    "requirements": ["REQ-01"],
+    "targets": ["order-api"],
+    "group": "edge-cases",
+    "scopePaths": ["acme/order-api:internal/handler/status_validator.go"],
+    "preconditions": ["已携带有效测试账号认证头"],
+    "steps": [
+      {
+        "id": "S1",
+        "action": "请求 GET /api/v1/orders?status=paid,invalid_xyz",
+        "expected": "HTTP 400，响应体 code 为 INVALID_ORDER_STATUS，不触发 500 异常"
+      }
+    ]
+  }
+]

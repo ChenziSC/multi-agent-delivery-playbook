@@ -21,11 +21,11 @@ flowchart LR
 
 | 文件 | 对应阶段 / 契约类型 | 看点 |
 |---|---|---|
-| [task-spec.json](task-spec.json) | 初始化（`task-spec`） | 展示多仓 `sources`、严格落在 `<root>/workspace/` 内的 `workspaces`、与 `task.id` 强绑定的 `targets.spaceName` 以及 6 个互异 `botId` |
+| [task-spec.json](task-spec.json) | 初始化（`task-spec`） | 展示多仓 `sources`、严格落在 `<root>/workspace/` 内的 `workspaces`、与 `task.id` 强绑定的 `targets[].environment`、`decisionActor` 以及 6 个互异 `botId` |
 | [clarifications.json](clarifications.json) | Architecture（`clarifications`） | 展示 3 维预检账本与 1 条高优分歧被人类确认后转为 `status: "resolved"`、`openHighPriority: 0` |
 | [case-plan.json](case-plan.json) | Architecture + Validation（`case-plan`） | 展示 `CASE-01`（UI E2E）与 `CASE-02`（API 集成）的完整步骤、清理钩子及验收期回填的 `observations` |
 | [output-review-failed.json](output-review-failed.json) | Review 第 1 轮（`stage-output`） | 展示独立 Reviewer 抓住后端未校验非法枚举状态导致 500 的 `major` 缺陷，触发 `failureKind: "product"` 自动回流 |
-| [output-review-passed.json](output-review-passed.json) | Review 第 2 轮（`stage-output`） | 展示 Developer 推送新 Commit 修复后，Reviewer 复审通过并锁定最新 `reviewedCommits` |
+| [output-review-passed.json](output-review-passed.json) | Review 第 2 轮（`stage-output`） | 展示 Developer 推送新 Commit 修复后，Reviewer 复审通过并锁定最新 `sourceDigest` 与 `revalidationImpact` |
 | [delivery-report.json](delivery-report.json) | Report（`delivery-report`） | 展示 1–5 条精简变更、回读文档 SHA-256 `snapshot`、全量 `inventory` 与含封面/时长的 `media` 证据 |
 
 ## 一键本地校验全部样板
