@@ -141,6 +141,23 @@ async function saveEvidenceFile(taskRoot, relPath, content) {
   return { path: relPath, sha256: digest(content) };
 }
 
+async function writeTerminalMarker(task) {
+  await saveEvidenceFile(
+    task.spec.root,
+    'terminal.json',
+    JSON.stringify(
+      {
+        taskId: task.id,
+        status: task.status,
+        revision: task.revision,
+        terminatedAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    ) + '\n',
+  );
+}
+
 /**
  * Runnable L3 Reference Control Plane Server:
  * - Wires L2 DeliveryRuntime + TaskQueue + ErrorDebouncer + 5-fold Admission + Full 4-way @Leader Router
@@ -343,6 +360,7 @@ export function createControlPlaneServer({
     if (!task) return null;
 
     if (['completed', 'cancelled'].includes(task.status)) {
+      await writeTerminalMarker(task).catch(() => {});
       const cap = cpStore.getCapture(task.id);
       if (cap && !cap.cleaned) {
         await runTerminalSessionCleanup({ task, gateway, captureId: cap.captureId, delayMs: 0 });
@@ -358,6 +376,7 @@ export function createControlPlaneServer({
       debouncer.clear(taskId);
       await notifyTransitionIfChanged(task);
       if (['completed', 'cancelled'].includes(task.status)) {
+        await writeTerminalMarker(task).catch(() => {});
         const cap = cpStore.getCapture(task.id);
         if (cap && !cap.cleaned) {
           await runTerminalSessionCleanup({ task, gateway, captureId: cap.captureId, delayMs: 0 });
@@ -465,6 +484,7 @@ export function createControlPlaneServer({
         const task = await queue.run(taskId, async () => {
           const updated = await runtime.control(taskId, action);
           if (action === 'cancel') {
+            await writeTerminalMarker(updated).catch(() => {});
             const cap = cpStore.getCapture(taskId);
             if (cap && !cap.cleaned) {
               await runTerminalSessionCleanup({ task: updated, gateway, captureId: cap.captureId, delayMs: 0 });

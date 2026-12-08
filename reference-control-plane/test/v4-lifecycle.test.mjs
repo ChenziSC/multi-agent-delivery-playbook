@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+
+const execFileAsync = promisify(execFile);
 import { decisionFor, digest, sourcesDigest } from '../../reference-runtime/src/index.mjs';
 import { createMockGatewayServer } from '../src/mock-gateway.mjs';
 import { HttpGatewayClient } from '../src/gateway-client.mjs';
@@ -342,5 +346,85 @@ test('P0-4 & Disconnect 3 & P1-6: loadDeliveryConfig aligns with project-config.
         failedTests: ['t1'],
       }),
     /Invalid baseline entry/,
+  );
+});
+
+test('GC script protects active approved tasks with sealed-inputs.json and reclaims only terminal.json tasks while preserving evidence', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'v4-gc-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const activeDir = join(dir, 'task-active');
+  const terminalDir = join(dir, 'task-done');
+  await mkdir(join(activeDir, 'workspace/repo'), { recursive: true });
+  await mkdir(join(activeDir, 'evidence'), { recursive: true });
+  await writeFile(join(activeDir, 'sealed-inputs.json'), JSON.stringify({ taskId: 'task-active' }));
+  await writeFile(join(activeDir, 'workspace/repo/file.txt'), 'keep');
+
+  await mkdir(join(terminalDir, 'workspace/repo'), { recursive: true });
+  await mkdir(join(terminalDir, 'evidence'), { recursive: true });
+  await writeFile(join(terminalDir, 'terminal.json'), JSON.stringify({ taskId: 'task-done', status: 'completed' }));
+  await writeFile(join(terminalDir, 'workspace/repo/heavy.bin'), 'reclaim-me');
+  await writeFile(join(terminalDir, 'evidence/report.md'), 'audit-immutable');
+
+  await execFileAsync('bash', [
+    join(REPO_ROOT, 'scripts/gc-archived-tasks.sh'),
+    '--tasks-root', dir,
+    '--max-age-days', '0',
+  ]);
+
+  // Active task (sealed-inputs.json only, no terminal.json) MUST be untouched!
+  await access(join(activeDir, 'workspace/repo/file.txt'));
+  // Terminal task workspace MUST be reclaimed, evidence MUST be preserved!
+  await assert.rejects(access(join(terminalDir, 'workspace')), /ENOENT/);
+  assert.equal(await readFile(join(terminalDir, 'evidence/report.md'), 'utf8'), 'audit-immutable');
+});
+
+test('bwrap sandbox auto-mounts git worktree common .git dir so git status works while blocking writes for reviewer', async t => {
+  try {
+    await execFileAsync('bwrap', [
+      '--ro-bind', '/usr', '/usr',
+      '--ro-bind', '/bin', '/bin',
+      '--ro-bind', '/lib', '/lib',
+      '--ro-bind', '/lib64', '/lib64',
+      '/bin/true',
+    ]);
+  } catch {
+    t.skip('bwrap unavailable or unprivileged user namespaces disabled in this environment');
+    return;
+  }
+
+  const dir = await mkdtemp(join(tmpdir(), 'v4-bwrap-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const repo = join(dir, 'origin-repo');
+  const taskRoot = join(dir, 'task-1');
+  const wt = join(taskRoot, 'workspace/origin-repo');
+  await mkdir(repo, { recursive: true });
+  await execFileAsync('git', ['init', '-b', 'main'], { cwd: repo });
+  await execFileAsync('git', ['config', 'user.email', 'bot@example.com'], { cwd: repo });
+  await execFileAsync('git', ['config', 'user.name', 'Bot'], { cwd: repo });
+  await writeFile(join(repo, 'a.txt'), 'hello\n');
+  await execFileAsync('git', ['add', '.'], { cwd: repo });
+  await execFileAsync('git', ['commit', '-m', 'init'], { cwd: repo });
+  await mkdir(join(taskRoot, 'workspace'), { recursive: true });
+  await execFileAsync('git', ['worktree', 'add', '-b', 'feat/sandbox-test', wt, 'main'], { cwd: repo });
+
+  // Inside reviewer sandbox, `git status` MUST succeed (no fatal: not a git repository)!
+  const { stdout } = await execFileAsync('bash', [
+    join(REPO_ROOT, 'templates/systemd/run-agent-sandboxed.sh'),
+    '--role', 'reviewer',
+    '--task-root', taskRoot,
+    '--', 'git', '-C', wt, 'status', '--short',
+  ]);
+  assert.equal(stdout.trim(), '');
+
+  // And writing into workspace inside reviewer sandbox MUST fail (read-only mount)!
+  await assert.rejects(
+    execFileAsync('bash', [
+      join(REPO_ROOT, 'templates/systemd/run-agent-sandboxed.sh'),
+      '--role', 'reviewer',
+      '--task-root', taskRoot,
+      '--', 'sh', '-c', `echo hacked > ${wt}/a.txt`,
+    ]),
   );
 });
