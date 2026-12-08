@@ -1,30 +1,6 @@
 import { createServer } from 'node:http';
 import { URL } from 'node:url';
-
-function readJsonBody(req) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    req.on('data', c => chunks.push(c));
-    req.on('end', () => {
-      if (chunks.length === 0) return resolve({});
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-      } catch (err) {
-        reject(err);
-      }
-    });
-    req.on('error', reject);
-  });
-}
-
-function sendJson(res, status, data) {
-  const payload = JSON.stringify(data);
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': Buffer.byteLength(payload),
-  });
-  res.end(payload);
-}
+import { readJsonBody, sendJson } from './http-utils.mjs';
 
 /**
  * Local zero-dependency HTTP Mock L1 Gateway implementing all 5 primitives in specs/gateway-primitives.md.

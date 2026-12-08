@@ -20,11 +20,13 @@ npm --prefix reference-control-plane test
 
 | 文件 | 工程职责 |
 |---|---|
+| [src/http-utils.mjs](src/http-utils.mjs) | 共享 HTTP JSON 读写（1 MiB 上限）、`timingSafeEqual` 鉴权与文件名安全清洗 |
+| [src/state-store.mjs](src/state-store.mjs) | SQLite WAL 伴生表持久化（`cp_captures` / `cp_notifications`）与 `project-config.json` 加载器 |
 | [src/admission.mjs](src/admission.mjs) | 五重并发隔离准入控制器（群独占、环境独占、`realpath` 目录边界、6 Bot 物理互斥、目标白名单） |
 | [src/revalidation.mjs](src/revalidation.mjs) | Fail-Closed 增量复验规划器（真实 `git diff` + 高危共享路径熔断 + `CasePlan.scopePaths` + Reviewer `revalidationImpact`） |
 | [src/leader-router.mjs](src/leader-router.mjs) | IM 消息归一化（`normalizeMessageContent`）、`@Leader` 4 路显式路由与终态先非 Leader 后 Leader 异步关会话 |
 | [src/gateway-client.mjs](src/gateway-client.mjs) | 实现 [specs/gateway-primitives.md](../specs/gateway-primitives.md) 全部 HTTP 原语的真实客户端 |
-| [src/mock-gateway.mjs](src/mock-gateway.mjs) | 本地零依赖 Mock L1 网关（含审批卡决策、消息注入与会话追踪） |
-| [src/adapter.mjs](src/adapter.mjs) | 与 [reference-runtime/](../reference-runtime/) 严格 1:1 对齐的可运行 `DeliveryAdapter`（含同 Commit 现网复用） |
+| [src/mock-gateway.mjs](src/mock-gateway.mjs) | 本地零依赖 Mock L1 网关（含审批卡决策、消息注入、幂等查重与回读校验） |
+| [src/adapter.mjs](src/adapter.mjs) | 与 [reference-runtime/](../reference-runtime/) 严格 1:1 对齐的可运行 `DeliveryAdapter`（Fail-Closed 默认、同 Commit 复用、报告校验） |
 | [src/server.mjs](src/server.mjs) | 可独立启动的 L3 HTTP 控制面守护进程（`/healthz`、`/api/tasks`、Tick Loop、状态播报与终态解绑） |
 | [bin/delivery-cli.mjs](bin/delivery-cli.mjs) | 运维 CLI：`demo` / `bootstrap` / `create` / `status` / `pause` / `resume` / `cancel` / `continue` |

@@ -1,0 +1,25 @@
+name: Playbook Verification CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run full test suite, contract validation, and Clean-Room audit
+        run: npm test
+
+      - name: Run 7-stage end-to-end local demo
+        run: npm run demo

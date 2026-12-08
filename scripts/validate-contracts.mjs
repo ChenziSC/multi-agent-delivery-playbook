@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertCasePlan, flowFor, sourcesDigest } from '../reference-runtime/src/evidence.mjs';
+import { assertStructuredDeliveryReport } from '../reference-control-plane/src/adapter.mjs';
 
 const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -202,20 +203,13 @@ function validateStageOutput(data, errors) {
 }
 
 function validateDeliveryReport(data, errors) {
-  assert(typeof data.summary === 'string' && data.summary.length > 0, 'summary is required', errors);
-  assert(Array.isArray(data.changes) && data.changes.length >= 1 && data.changes.length <= 5, 'changes must have 1-5 items', errors);
-  assert(data.document && HEX64.test(data.document.snapshot || ''), 'document.snapshot must be 64-char sha256', errors);
-  assert(Array.isArray(data.inventory) && data.inventory.length >= 1, 'inventory must have >= 1 item', errors);
-  for (const item of data.inventory || []) {
-    assert(['repository', 'configuration', 'database', 'other'].includes(item.kind), `invalid inventory kind: ${item.kind}`, errors);
+  try {
+    assertStructuredDeliveryReport(data);
+  } catch (err) {
+    errors.push(err.message);
   }
-  assert(Array.isArray(data.media) && data.media.length <= 6, 'media must have <= 6 items', errors);
-  for (const m of data.media || []) {
-    assert(['image', 'video'].includes(m.type), `invalid media type: ${m.type}`, errors);
-    if (m.type === 'video') {
-      assert(typeof m.cover === 'string' && m.cover.length > 0, 'video media requires cover', errors);
-      assert(Number.isInteger(m.durationMs) && m.durationMs > 0, 'video media requires positive durationMs', errors);
-    }
+  for (const item of data?.inventory || []) {
+    assert(['repository', 'configuration', 'database', 'other'].includes(item.kind), `invalid inventory kind: ${item.kind}`, errors);
   }
 }
 

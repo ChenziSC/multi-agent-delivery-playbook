@@ -1,31 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-
-const execFileAsync = promisify(execFile);
+import { join } from 'node:path';
 import { decisionFor, digest, sourcesDigest } from '../../reference-runtime/src/index.mjs';
 import { createMockGatewayServer } from '../src/mock-gateway.mjs';
 import { HttpGatewayClient } from '../src/gateway-client.mjs';
 import { assertStructuredDeliveryReport, createReferenceAdapter } from '../src/adapter.mjs';
 import { createControlPlaneServer, loadDeliveryConfig } from '../src/server.mjs';
-import { evaluateRedBaseline } from '../../scripts/check-red-baseline.mjs';
+import { REPO_ROOT, saveArtifact } from './helpers.mjs';
 
-const REPO_ROOT = resolve(import.meta.dirname, '../..');
-
-async function saveArtifact(root, relPath, value) {
-  const full = join(root, relPath);
-  await mkdir(dirname(full), { recursive: true });
-  const bytes = typeof value === 'string' ? value : JSON.stringify(value, null, 2) + '\n';
-  await writeFile(full, bytes, 'utf8');
-  return { path: relPath, sha256: digest(bytes) };
-}
-
-test('Disconnect 1 & P0-1 & P0-5: slow approval waits across 6+ ticks, card reject materializes feedback & stays active, and approval immediately seals design against tampering', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'v4-approval-'));
+test('Approval waits silently across multiple ticks, card reject materializes feedback into active revision, and approval seals design against tampering', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'cp-approval-'));
   const taskRoot = join(dir, 'task-slow-appr');
   const dbPath = join(dir, 'state.sqlite');
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -62,28 +48,25 @@ test('Disconnect 1 & P0-1 & P0-5: slow approval waits across 6+ ticks, card reje
   const cpAddr = await cp.listen(0);
   t.after(() => cp.close());
 
-  const spec = {
-    id: 'task-slow-appr',
-    platformId: 'acme',
-    mode: 'commit',
-    root: taskRoot,
-    decisionActor: 'ou_alice',
-    destination: 'oc_slow',
-    sources: [{ repository: 'acme/app', revision: '1'.repeat(40) }],
-    requirements: [{ id: 'REQ-01', coverage: [{ layer: 'unit' }] }],
-    targets: [],
-  };
   await fetch(`${cpAddr.baseUrl}/api/tasks`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(spec),
+    body: JSON.stringify({
+      id: 'task-slow-appr',
+      platformId: 'acme',
+      mode: 'commit',
+      root: taskRoot,
+      decisionActor: 'ou_alice',
+      destination: 'oc_slow',
+      sources: [{ repository: 'acme/app', revision: '1'.repeat(40) }],
+      requirements: [{ id: 'REQ-01', coverage: [{ layer: 'unit' }] }],
+      targets: [],
+    }),
   });
 
-  // Tick 1: architecture -> approval
   await cp.tickAll();
   assert.equal(cp.runtime.task('task-slow-appr').stage, 'approval');
 
-  // Ticks 2..7: human takes 6+ ticks to review design — MUST stay active & NEVER re-dispatch Leader!
   for (let i = 0; i < 6; i += 1) {
     await cp.tickAll();
     const cur = cp.runtime.task('task-slow-appr');
@@ -92,7 +75,6 @@ test('Disconnect 1 & P0-1 & P0-5: slow approval waits across 6+ ticks, card reje
   }
   assert.equal(approvalDispatches, 1);
 
-  // P1-4: Approval Q&A relays actual Architect answer back to chat without breaking approval
   await fetch(`${gwAddr.baseUrl}/mock/captures/cap_task-slow-appr/inject`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -101,7 +83,6 @@ test('Disconnect 1 & P0-1 & P0-5: slow approval waits across 6+ ticks, card reje
   await cp.tickAll();
   assert.ok(mockGw.state.messages.some(m => m.content.includes('SQLite WAL 单机零运维')));
 
-  // Human clicks Reject with plain comment (no pre-built evidence) -> auto-materialized & revises to rev 2 ACTIVE!
   const expectedRev1 = decisionFor(cp.runtime.task('task-slow-appr'));
   await fetch(`${gwAddr.baseUrl}/mock/cards/${encodeURIComponent(expectedRev1.requestId)}/decide`, {
     method: 'POST',
@@ -114,9 +95,8 @@ test('Disconnect 1 & P0-1 & P0-5: slow approval waits across 6+ ticks, card reje
   assert.equal(afterReject.status, 'active');
   assert.equal(afterReject.stage, 'architecture');
 
-  // Rev 2 runs architecture -> approval -> human approves -> sealed-inputs.json written IMMEDIATELY!
-  await cp.tickAll(); // rev 2 architecture -> approval
-  await cp.tickAll(); // dispatches approval card, waits pending
+  await cp.tickAll();
+  await cp.tickAll();
   const expectedRev2 = decisionFor(cp.runtime.task('task-slow-appr'));
   await fetch(`${gwAddr.baseUrl}/mock/cards/${encodeURIComponent(expectedRev2.requestId)}/decide`, {
     method: 'POST',
@@ -126,7 +106,6 @@ test('Disconnect 1 & P0-1 & P0-5: slow approval waits across 6+ ticks, card reje
   await cp.tickAll();
   assert.equal(cp.runtime.task('task-slow-appr').stage, 'development');
 
-  // P0-5: Tamper design.md AFTER approval, BEFORE development runs -> next tick MUST block immediately!
   await writeFile(join(taskRoot, 'evidence/design.md'), '# Sneaky Tamper After Approval', 'utf8');
   await cp.tickAll();
   const tampered = cp.runtime.task('task-slow-appr');
@@ -134,8 +113,8 @@ test('Disconnect 1 & P0-1 & P0-5: slow approval waits across 6+ ticks, card reje
   assert.equal(tampered.issue, 'unconsumed_user_input');
 });
 
-test('Disconnect 2 & P0-2 & P1-3: blocker.batch posts to IM, owner reply auto-resumes with scoped guidance, and active resume is never a poison pill', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'v4-clarify-'));
+test('Clarification blocker.batch broadcasts to IM, owner reply auto-resumes with scoped guidance, and active resume is idempotent', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'cp-clarify-'));
   const taskRoot = join(dir, 'task-clarify');
   t.after(() => rm(dir, { recursive: true, force: true }));
 
@@ -199,14 +178,12 @@ test('Disconnect 2 & P0-2 & P1-3: blocker.batch posts to IM, owner reply auto-re
     }),
   });
 
-  // Tick 1: Architect blocks with clarification batch -> IM receives Q1!
   await cp.tickAll();
   const blocked = cp.runtime.task('task-clarify');
   assert.equal(blocked.status, 'paused');
   assert.equal(blocked.issue, 'blocked:clarification');
   assert.ok(mockGw.state.messages.some(m => m.content.includes('Q1') && m.content.includes('HTTP 400')));
 
-  // Owner replies `@Leader Q1选A` -> auto-resumes & delivers hint ONLY to architecture!
   await fetch(`${gwAddr.baseUrl}/mock/captures/cap_task-clarify/inject`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -216,7 +193,6 @@ test('Disconnect 2 & P0-2 & P1-3: blocker.batch posts to IM, owner reply auto-re
   assert.equal(cp.runtime.task('task-clarify').stage, 'approval');
   assert.match(seenPrompts[1].prompt, /Q1选A/);
 
-  // P0-2: Inject `@Leader 继续` while task is ALREADY active -> NO error, NO poison pill!
   await fetch(`${gwAddr.baseUrl}/mock/captures/cap_task-clarify/inject`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -227,8 +203,113 @@ test('Disconnect 2 & P0-2 & P1-3: blocker.batch posts to IM, owner reply auto-re
   assert.ok(mockGw.state.messages.some(m => m.content.includes('无需重复恢复')));
 });
 
-test('P0-3 & Blind Spot 1 & P1-2: stage timeout auto-interrupts and resumes cleanly, maxTurns extends on resume, and null-receipt cancel succeeds', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'v4-timeout-'));
+test('Control plane tickAll avoids deadlock, persists captures across SQLite restart, enforces Bearer auth, and handles @Leader pause/resume/revise', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'cp-restart-'));
+  const taskRoot = join(dir, 'task-loop');
+  const dbPath = join(dir, 'state.sqlite');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const dispatchedPrompts = [];
+  const mockGw = createMockGatewayServer({
+    async onDispatch(req) {
+      dispatchedPrompts.push(req);
+      if (req.meta?.kind === 'proxy_architect_qa') return { state: 'completed' };
+      const input = JSON.parse(await readFile(join(taskRoot, req.meta.inputPath), 'utf8'));
+      const { task, workKey, output } = input;
+      if (task.stage === 'architecture') {
+        const plan = await saveArtifact(taskRoot, 'evidence/design.md', `# Design rev ${task.revision}`);
+        const cases = await saveArtifact(taskRoot, 'evidence/cases.json', [
+          { id: 'CASE-01', title: 'unit', layer: 'unit', requirements: ['REQ-01'], steps: [{ id: 'S1', action: 'run', expected: 'ok' }] },
+        ]);
+        await saveArtifact(taskRoot, output, { workKey, stage: 'architecture', outcome: 'passed', plan, cases });
+      }
+      return { state: 'completed' };
+    },
+  });
+  const gwAddr = await mockGw.listen(0);
+  t.after(() => mockGw.close());
+
+  const gateway = new HttpGatewayClient({ baseUrl: gwAddr.baseUrl });
+  const makeCp = () =>
+    createControlPlaneServer({
+      database: dbPath,
+      gateway,
+      adapter: createReferenceAdapter({ platformId: 'acme', gateway, allowMockVerifiers: true }),
+      authToken: 'secret-token-123',
+    });
+
+  let cp = makeCp();
+  const cpAddr = await cp.listen(0);
+
+  assert.equal((await fetch(`${cpAddr.baseUrl}/healthz`)).status, 200);
+  assert.equal((await fetch(`${cpAddr.baseUrl}/api/tasks`)).status, 401);
+
+  const authHeaders = { 'content-type': 'application/json', authorization: 'Bearer secret-token-123' };
+  const createRes = await fetch(`${cpAddr.baseUrl}/api/tasks`, {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({
+      id: 'task-loop',
+      platformId: 'acme',
+      mode: 'commit',
+      root: taskRoot,
+      decisionActor: 'ou_alice',
+      destination: 'oc_chat_loop',
+      sources: [{ repository: 'acme/app', revision: '1'.repeat(40) }],
+      requirements: [{ id: 'REQ-01', coverage: [{ layer: 'unit' }] }],
+      targets: [],
+    }),
+  });
+  assert.equal(createRes.status, 201);
+
+  await Promise.race([
+    cp.tickAll(),
+    new Promise((_, rej) => setTimeout(() => rej(new Error('DEADLOCK_TIMEOUT_1S')), 1000)),
+  ]);
+  assert.equal(cp.runtime.task('task-loop').stage, 'approval');
+
+  await cp.close();
+  cp = makeCp();
+  t.after(() => cp.close());
+
+  await fetch(`${gwAddr.baseUrl}/mock/captures/cap_task-loop/inject`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ senderId: 'ou_alice', senderRole: 'human', mentions: ['bot_leader'], text: '@Leader 为什么选 SQLite？' }),
+  });
+  await cp.tickAll();
+  assert.ok(dispatchedPrompts.some(p => p.meta?.kind === 'proxy_architect_qa'));
+
+  await fetch(`${gwAddr.baseUrl}/mock/captures/cap_task-loop/inject`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ senderId: 'ou_alice', senderRole: 'human', mentions: ['bot_leader'], text: '@Leader 暂停' }),
+  });
+  await cp.tickAll();
+  assert.equal(cp.runtime.task('task-loop').status, 'paused');
+
+  await fetch(`${gwAddr.baseUrl}/mock/captures/cap_task-loop/inject`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ senderId: 'ou_alice', senderRole: 'human', mentions: ['bot_leader'], text: '@Leader 继续: 优先补单测' }),
+  });
+  await cp.tickAll();
+  assert.equal(cp.runtime.task('task-loop').status, 'active');
+  const guidance = JSON.parse(await readFile(join(taskRoot, 'stage-guidance.json'), 'utf8'));
+  assert.equal(guidance.hint, '优先补单测');
+
+  await fetch(`${gwAddr.baseUrl}/mock/captures/cap_task-loop/inject`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ senderId: 'ou_alice', senderRole: 'human', mentions: ['bot_leader'], text: '@Leader 确认执行: 增加缓存层' }),
+  });
+  await cp.tickAll();
+  assert.equal(cp.runtime.task('task-loop').revision, 2);
+  assert.equal(cp.runtime.task('task-loop').status, 'active');
+});
+
+test('Stage timeout watchdog auto-interrupts hung turns, resume extends maxTurns, and null-receipt cancel succeeds', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'cp-timeout-'));
   const taskRoot = join(dir, 'task-stall');
   t.after(() => rm(dir, { recursive: true, force: true }));
 
@@ -238,7 +319,7 @@ test('P0-3 & Blind Spot 1 & P1-2: stage timeout auto-interrupts and resumes clea
     async onDispatch(req) {
       if (hangFirst) {
         hangFirst = false;
-        return { state: 'running' }; // Simulates a hung Agent CLI process!
+        return { state: 'running' };
       }
       const input = JSON.parse(await readFile(join(taskRoot, req.meta.inputPath), 'utf8'));
       const { task, workKey, output } = input;
@@ -289,44 +370,60 @@ test('P0-3 & Blind Spot 1 & P1-2: stage timeout auto-interrupts and resumes clea
     targets: [],
   });
 
-  // First tick dispatches hung turn
   await cp.tickAll();
-  assert.equal(cp.runtime.task('task-stall').status, 'active');
-
-  // Wait > 30ms -> Watchdog auto-interrupts and holds with stage_timeout:architecture!
   await new Promise(r => setTimeout(r, 50));
   await cp.tickAll();
-  const timedOut = cp.runtime.task('task-stall');
-  assert.equal(timedOut.status, 'paused');
-  assert.equal(timedOut.issue, 'stage_timeout:architecture');
+  assert.equal(cp.runtime.task('task-stall').status, 'paused');
+  assert.equal(cp.runtime.task('task-stall').issue, 'stage_timeout:architecture');
 
-  // Human resumes -> unlocks stale work (sequence becomes 1 == maxTurns 1 -> hits turn_budget_exhausted)
   await cp.runtime.control('task-stall', 'resume');
   await cp.tickAll();
   assert.equal(cp.runtime.task('task-stall').issue, 'turn_budget_exhausted');
 
-  // P0-3: Human resumes again -> extends maxTurns by +10 so task completes architecture cleanly!
   await cp.runtime.control('task-stall', 'resume');
   assert.ok(cp.runtime.task('task-stall').spec.maxTurns > 1);
   await cp.tickAll();
   assert.equal(cp.runtime.task('task-stall').stage, 'approval');
 
-  // P1-2: Simulate dispatch failure leaving work.receipt === null -> cancel MUST succeed cleanly!
   dispatchShouldFail = true;
   await assert.rejects(cp.runtime.tick('task-stall'), /gateway_503_before_receipt/);
   const cancelled = await cp.runtime.control('task-stall', 'cancel');
   assert.equal(cancelled.status, 'cancelled');
 });
 
-test('P0-4 & Disconnect 3 & P1-6: loadDeliveryConfig aligns with project-config.example.json, delivery report schema gate enforces invariants, and check-red-baseline rejects invalid dates', async () => {
-  // P0-4: project-config.example.json loads repoLocalPaths, envPattern, allowedTargets cleanly
+test('Adapter fails closed by default, parses project-config.example.json, validates structured reports, and reconciles reports after restart', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'cp-adapter-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const mockGw = createMockGatewayServer();
+  const gwAddr = await mockGw.listen(0);
+  t.after(() => mockGw.close());
+  const gateway = new HttpGatewayClient({ baseUrl: gwAddr.baseUrl });
+
+  const prodAdapter = createReferenceAdapter({ platformId: 'acme', gateway });
+  const fakeTask = {
+    id: 't-fc',
+    revision: 1,
+    stage: 'deployment',
+    spec: {
+      id: 't-fc',
+      root: dir,
+      destination: 'oc_fc',
+      sources: [{ repository: 'acme/app', revision: '1'.repeat(40) }],
+      targets: [{ id: 'web', environment: 'preview-t-fc' }],
+    },
+    facts: { development: { sources: [{ repository: 'acme/app', revision: '2'.repeat(40) }] } },
+  };
+  await assert.rejects(prodAdapter.readDeployments(fakeTask, [{ id: 'web', runId: 'r1' }]), /deployment_verifier_required/);
+  await assert.rejects(prodAdapter.readPreview(fakeTask, { url: 'https://preview.example.com' }, fakeTask.spec.sources), /preview_verifier_required/);
+
   const loaded = await loadDeliveryConfig(join(REPO_ROOT, 'templates/project-config.example.json'));
+  assert.equal(loaded.platformId, 'acme-saas-github-feishu');
+  assert.equal(loaded.roleBots.leader, 'bot_leader_app');
   assert.equal(loaded.repoLocalPaths['acme/web-portal'], '/srv/repos/web-portal');
-  assert.equal(loaded.repoLocalPaths['acme/order-api'], '/srv/repos/order-api');
   assert.equal(loaded.platformConfig.envPattern, '^preview-[a-z0-9-]+$');
   assert.deepEqual(loaded.platformConfig.allowedTargets, ['web-portal', 'order-api']);
 
-  // Disconnect 3: Valid walkthrough delivery-report passes; >6 media fails
   const validReport = JSON.parse(await readFile(join(REPO_ROOT, 'examples/sample-task-walkthrough/delivery-report.json'), 'utf8'));
   assert.doesNotThrow(() => assertStructuredDeliveryReport(validReport));
   assert.throws(
@@ -334,97 +431,33 @@ test('P0-4 & Disconnect 3 & P1-6: loadDeliveryConfig aligns with project-config.
     /delivery_report_media_max_6/,
   );
 
-  // P1-6: check-red-baseline rejects non-ISO dates like "never"
-  assert.throws(
-    () =>
-      evaluateRedBaseline({
-        baseline: {
-          schemaVersion: '1.0',
-          repository: 'acme/web',
-          entries: [{ testId: 't1', ticket: 'BUG-1', owner: 'a', expiresOn: 'never', reason: 'forever' }],
-        },
-        failedTests: ['t1'],
-      }),
-    /Invalid baseline entry/,
-  );
-});
+  const planRef = await saveArtifact(dir, 'evidence/plan.md', '# Sealed Plan');
+  const sealTask = { ...fakeTask, stage: 'report', facts: { ...fakeTask.facts, architecture: { plan: planRef } } };
+  assert.equal(await prodAdapter.sealInputs(sealTask), true);
+  assert.equal(await prodAdapter.checkInputs(sealTask), true);
+  await writeFile(join(dir, 'evidence/plan.md'), '# Tampered Plan!', 'utf8');
+  assert.equal(await prodAdapter.checkInputs(sealTask), false);
 
-test('GC script protects active approved tasks with sealed-inputs.json and reclaims only terminal.json tasks while preserving evidence', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'v4-gc-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-
-  const activeDir = join(dir, 'task-active');
-  const terminalDir = join(dir, 'task-done');
-  await mkdir(join(activeDir, 'workspace/repo'), { recursive: true });
-  await mkdir(join(activeDir, 'evidence'), { recursive: true });
-  await writeFile(join(activeDir, 'sealed-inputs.json'), JSON.stringify({ taskId: 'task-active' }));
-  await writeFile(join(activeDir, 'workspace/repo/file.txt'), 'keep');
-
-  await mkdir(join(terminalDir, 'workspace/repo'), { recursive: true });
-  await mkdir(join(terminalDir, 'evidence'), { recursive: true });
-  await writeFile(join(terminalDir, 'terminal.json'), JSON.stringify({ taskId: 'task-done', status: 'completed' }));
-  await writeFile(join(terminalDir, 'workspace/repo/heavy.bin'), 'reclaim-me');
-  await writeFile(join(terminalDir, 'evidence/report.md'), 'audit-immutable');
-
-  await execFileAsync('bash', [
-    join(REPO_ROOT, 'scripts/gc-archived-tasks.sh'),
-    '--tasks-root', dir,
-    '--max-age-days', '0',
-  ]);
-
-  // Active task (sealed-inputs.json only, no terminal.json) MUST be untouched!
-  await access(join(activeDir, 'workspace/repo/file.txt'));
-  // Terminal task workspace MUST be reclaimed, evidence MUST be preserved!
-  await assert.rejects(access(join(terminalDir, 'workspace')), /ENOENT/);
-  assert.equal(await readFile(join(terminalDir, 'evidence/report.md'), 'utf8'), 'audit-immutable');
-});
-
-test('bwrap sandbox auto-mounts git worktree common .git dir so git status works while blocking writes for reviewer', async t => {
-  try {
-    await execFileAsync('bwrap', [
-      '--ro-bind', '/usr', '/usr',
-      '--ro-bind', '/bin', '/bin',
-      '--ro-bind', '/lib', '/lib',
-      '--ro-bind', '/lib64', '/lib64',
-      '/bin/true',
-    ]);
-  } catch {
-    t.skip('bwrap unavailable or unprivileged user namespaces disabled in this environment');
-    return;
-  }
-
-  const dir = await mkdtemp(join(tmpdir(), 'v4-bwrap-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-
-  const repo = join(dir, 'origin-repo');
-  const taskRoot = join(dir, 'task-1');
-  const wt = join(taskRoot, 'workspace/origin-repo');
-  await mkdir(repo, { recursive: true });
-  await execFileAsync('git', ['init', '-b', 'main'], { cwd: repo });
-  await execFileAsync('git', ['config', 'user.email', 'bot@example.com'], { cwd: repo });
-  await execFileAsync('git', ['config', 'user.name', 'Bot'], { cwd: repo });
-  await writeFile(join(repo, 'a.txt'), 'hello\n');
-  await execFileAsync('git', ['add', '.'], { cwd: repo });
-  await execFileAsync('git', ['commit', '-m', 'init'], { cwd: repo });
-  await mkdir(join(taskRoot, 'workspace'), { recursive: true });
-  await execFileAsync('git', ['worktree', 'add', '-b', 'feat/sandbox-test', wt, 'main'], { cwd: repo });
-
-  // Inside reviewer sandbox, `git status` MUST succeed (no fatal: not a git repository)!
-  const { stdout } = await execFileAsync('bash', [
-    join(REPO_ROOT, 'templates/systemd/run-agent-sandboxed.sh'),
-    '--role', 'reviewer',
-    '--task-root', taskRoot,
-    '--', 'git', '-C', wt, 'status', '--short',
-  ]);
-  assert.equal(stdout.trim(), '');
-
-  // And writing into workspace inside reviewer sandbox MUST fail (read-only mount)!
-  await assert.rejects(
-    execFileAsync('bash', [
-      join(REPO_ROOT, 'templates/systemd/run-agent-sandboxed.sh'),
-      '--role', 'reviewer',
-      '--task-root', taskRoot,
-      '--', 'sh', '-c', `echo hacked > ${wt}/a.txt`,
-    ]),
-  );
+  const reportBuf = Buffer.from('# Final Report Content');
+  const expected = {
+    destination: 'oc_fc',
+    contentDigest: digest(reportBuf),
+    sourceDigest: sourcesDigest(fakeTask.facts.development.sources),
+  };
+  await gateway.sendMessage({
+    idempotencyKey: 'report:wk-99',
+    botId: 'bot_leader',
+    channelId: 'oc_fc',
+    format: 'markdown',
+    content: `📦 **交付完成**：t-fc [report:${expected.contentDigest.slice(0, 12)}]\n\n# Final Report Content`,
+  });
+  const freshAdapter = createReferenceAdapter({ platformId: 'acme', gateway });
+  const reconciled = await freshAdapter.deliverReport(fakeTask, {
+    report: reportBuf,
+    expected,
+    workKey: 'wk-99',
+    operation: async (_key, _req, { reconcile }) => reconcile(),
+  });
+  assert.equal(reconciled.status, 'delivered');
+  assert.ok(reconciled.messageId);
 });

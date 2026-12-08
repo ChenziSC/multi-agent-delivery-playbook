@@ -1,0 +1,19 @@
+{
+  "name": "multi-agent-delivery-playbook",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Deterministic Multi-Agent Software Delivery Playbook & zero-dependency runnable L2/L3 reference architecture.",
+  "scripts": {
+    "demo": "npm --prefix reference-control-plane run demo",
+    "test:runtime": "npm --prefix reference-runtime test",
+    "test:control-plane": "npm --prefix reference-control-plane test",
+    "validate:contracts": "node scripts/validate-contracts.mjs project-config templates/project-config.example.json && node scripts/validate-contracts.mjs task-spec examples/sample-task-walkthrough/task-spec.json && node scripts/validate-contracts.mjs clarifications examples/sample-task-walkthrough/clarifications.json && node scripts/validate-contracts.mjs case-plan examples/sample-task-walkthrough/case-plan.json examples/sample-task-walkthrough/task-spec.json && node scripts/validate-contracts.mjs stage-output examples/sample-task-walkthrough/output-review-failed.json && node scripts/validate-contracts.mjs stage-output examples/sample-task-walkthrough/output-review-passed.json && node scripts/validate-contracts.mjs delivery-report examples/sample-task-walkthrough/delivery-report.json",
+    "sanitize": "bash scripts/sanitize-check.sh",
+    "doctor": "bash scripts/doctor.sh",
+    "test": "npm run test:runtime && npm run test:control-plane && npm run validate:contracts && npm run sanitize"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

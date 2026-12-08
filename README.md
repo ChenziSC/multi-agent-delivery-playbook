@@ -6,19 +6,17 @@
 
 ## 5 秒本地一键体验（零外部账号 / 零第三方依赖）
 
-只需 **Node.js ≥ 22.5**（使用原生 `node:sqlite`），克隆仓库后即可直接跑通完整「Mock L1 网关 + L3 控制面 HTTP 服务 + L2 SQLite WAL 状态机」7 阶段闭环与全量测试：
+只需 **Node.js ≥ 22.5**（使用原生 `node:sqlite`），克隆仓库后无需 `npm install`，直接运行：
 
 ```bash
 # 1. 运行完整 7 阶段端到端 Demo（architecture → approval → development → review → deployment → validation → report）
-npm --prefix reference-control-plane run demo
+npm run demo
 
-# 2. 运行全部单元测试、HTTP 端到端集成测试、浏览器池与运维脚本测试
-npm --prefix reference-runtime test
-npm --prefix reference-control-plane test
+# 2. 一键运行全量测试（L2 内核 + L3 控制面/运维/沙箱测试 + 7 套契约校验 + Clean-Room 脱敏链接自检）
+npm test
 
-# 3. 宿主机启动前体检 + Clean-Room 契约/脱敏/链接自检
-bash scripts/doctor.sh
-bash scripts/sanitize-check.sh
+# 3. 宿主机启动前体检
+npm run doctor
 ```
 
 > **仓库边界坦诚说明**：本仓库提供完整的 **L2 确定性内核（`reference-runtime/`）**、**L3 可运行控制面 + CLI + 本地 Mock L1 网关（`reference-control-plane/`）** 与 **L4 探针/浏览器池/录屏/宿主机运维脚本**；**不内置**特定 IM 厂商的网关二进制（如 `deepcoldy/botmux` 本体）或强耦合具体业务的私有发布 SDK——生产环境对接飞书/企微/Slack 时，只需按 [specs/gateway-primitives.md](specs/gateway-primitives.md) 接入真实 L1 网关，并替换 [reference-control-plane/src/adapter.mjs](reference-control-plane/src/adapter.mjs) 中的外部平台调用点即可。
