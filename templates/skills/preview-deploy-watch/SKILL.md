@@ -32,7 +32,7 @@ description: 为隔离任务分支触发或复用目标预览环境（Vercel / D
 2. 禁止在模型侧手动反复发起零散查询回合消耗上下文，也禁止在部署仍处于 `running` 时提前宣告完成。
 
 ### 第 4 步：结构化回报（交由 L3 双盲对账）
-- 部署成功：将 `applicationId`、`commit`、`previewUrl`、`runId` 写入 `output.json` 的 `deployment.deployedTargets`；
+- 部署成功：将 `{ id, runId, environment, previewUrl }` 写入 `output.json` 顶层的 `deployments[]`；
 - 部署失败：收集构建/发布失败的关键日志摘要，区分代码编译问题（`failureKind: "product"`）或平台基础设施异常（`outcome: "blocked"`, `blocker.kind: "environment"`）。
 
 ## 硬禁区

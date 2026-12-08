@@ -2,19 +2,19 @@
  * Multi-Slot Trusted Chrome Pool Lock, Cooldown/Throttle State, Sticky Slot,
  * Account UID Guard, and Scoped Preview Traffic Routing (zero external dependencies).
  *
- * Supports:
- * - Default recommended mode: Multi-Slot Pool (`BROWSER_POOL_MODE=pool`, slots on 9223/9224...)
- * - 1-second fallback mode: Single-Slot (`BROWSER_POOL_MODE=single`, 9222)
- * - Persistent file-backed auth cooldown (prevents auth storms during manual login recovery)
- * - Global 30s login throttle lock (serialized cross-slot login rate limit)
- * - Sticky slot affinity (`browser-slot.json`) for multi-step write tasks
- * - Strict account UID verification & scoped Playwright request-header routing
+ * Concurrency & Safety Guarantees:
+ * - Honors `slot.enabled !== false` and `slot.priority` ascending sort (manual-debug slots stay untouched)
+ * - Owner-checked `release()` (stale process NEVER unlinks a newly acquired lock)
+ * - 2-second mtime grace window on unreadable lock files (prevents clobbering a mid-write `open('wx')` lock)
+ * - File-locked RMW updates on `cooldownStatePath` (prevents concurrent slot cooldown overwrites)
+ * - Global 30s login throttle lock + sticky slot affinity + strict account UID verification
  */
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
 const activeProcessLocks = new Set();
+const UNREADABLE_LOCK_GRACE_MS = 2000;
 
 function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -41,47 +41,71 @@ async function atomicWriteJson(filePath, value) {
   await fs.rename(tmp, filePath);
 }
 
-/** Resolve browser pool mode & config with 1-second BROWSER_POOL_MODE=single quick switch. */
+/** Resolve browser pool mode & config with `enabled !== false` filtering, `priority` sort, and `BROWSER_POOL_MODE=single` switch. */
 export async function loadBrowserPoolConfig({ poolConfigPath, legacyCdpPort = 9222, legacyLockPath }) {
   const modeOverride = (process.env.BROWSER_POOL_MODE || '').toLowerCase();
   if (modeOverride === 'single' || !poolConfigPath) {
     return {
       mode: 'single',
-      slots: [{ id: 'slot-0', cdpEndpoint: `http://127.0.0.1:${legacyCdpPort}`, lockPath: legacyLockPath }],
+      slots: [{ id: 'slot-0', priority: 0, enabled: true, cdpEndpoint: `http://127.0.0.1:${legacyCdpPort}`, lockPath: legacyLockPath }],
     };
   }
   const raw = await readJsonSafe(poolConfigPath);
   if (!raw || !Array.isArray(raw.slots) || raw.slots.length === 0) {
     return {
       mode: 'single',
-      slots: [{ id: 'slot-0', cdpEndpoint: `http://127.0.0.1:${legacyCdpPort}`, lockPath: legacyLockPath }],
+      slots: [{ id: 'slot-0', priority: 0, enabled: true, cdpEndpoint: `http://127.0.0.1:${legacyCdpPort}`, lockPath: legacyLockPath }],
     };
   }
-  const slots = raw.slots.map(s => ({
-    ...s,
-    cdpEndpoint: s.cdpEndpoint || `http://127.0.0.1:${s.cdpPort}`,
-    lockPath: s.lockPath || path.join(raw.stateDir || '/tmp', `${s.id}.lock`),
-  }));
+  const slots = raw.slots
+    .filter(s => s && s.enabled !== false)
+    .map((s, idx) => ({
+      ...s,
+      priority: Number.isFinite(s.priority) ? s.priority : idx + 1,
+      cdpEndpoint: s.cdpEndpoint || `http://127.0.0.1:${s.cdpPort}`,
+      lockPath: s.lockPath || path.join(raw.stateDir || '/tmp', `${s.id}.lock`),
+    }))
+    .sort((a, b) => a.priority - b.priority);
+
   return { ...raw, mode: modeOverride || raw.mode || 'pool', slots };
 }
 
-/** Mark a slot in file-backed auth cooldown after interactive CAPTCHA/MFA/2FA block. */
-export async function markSlotCooldown(cooldownStatePath, slotId, { cooldownMs = 600_000, reason = 'manual_auth_required' } = {}) {
-  const state = (await readJsonSafe(cooldownStatePath, {})) || {};
-  state[slotId] = {
-    until: Date.now() + cooldownMs,
-    reason,
-    updatedAt: new Date().toISOString(),
-  };
-  await atomicWriteJson(cooldownStatePath, state);
-  return state[slotId];
+async function withCooldownFileLock(cooldownStatePath, fn) {
+  const lockPath = `${cooldownStatePath}.lock`;
+  const lease = await acquireExclusiveFileLock(lockPath, {
+    ownerId: `cooldown-${process.pid}-${Math.random().toString(36).slice(2, 8)}`,
+    leaseMs: 15_000,
+    waitTimeoutMs: 15_000,
+    pollIntervalMs: 50,
+  });
+  try {
+    return await fn();
+  } finally {
+    await lease.release();
+  }
 }
 
-/** Clear slot cooldown once human or auto-login restores healthy session. */
+/** Mark a slot in file-backed auth cooldown (RMW-protected against concurrent slot updates). */
+export async function markSlotCooldown(cooldownStatePath, slotId, { cooldownMs = 600_000, reason = 'manual_auth_required' } = {}) {
+  return withCooldownFileLock(cooldownStatePath, async () => {
+    const state = (await readJsonSafe(cooldownStatePath, {})) || {};
+    state[slotId] = {
+      until: Date.now() + cooldownMs,
+      reason,
+      updatedAt: new Date().toISOString(),
+    };
+    await atomicWriteJson(cooldownStatePath, state);
+    return state[slotId];
+  });
+}
+
+/** Clear slot cooldown (RMW-protected against concurrent slot updates). */
 export async function clearSlotCooldown(cooldownStatePath, slotId) {
-  const state = (await readJsonSafe(cooldownStatePath, {})) || {};
-  delete state[slotId];
-  await atomicWriteJson(cooldownStatePath, state);
+  return withCooldownFileLock(cooldownStatePath, async () => {
+    const state = (await readJsonSafe(cooldownStatePath, {})) || {};
+    delete state[slotId];
+    await atomicWriteJson(cooldownStatePath, state);
+  });
 }
 
 /** Real file-backed cooldown checker used by acquireBrowserSlotLock(). */
@@ -142,14 +166,26 @@ async function tryAcquireLockOnce(lockPath, ownerId, leaseMs) {
 
   try {
     const handle = await fs.open(lockPath, 'wx', 0o600);
-    await handle.writeFile(payload, 'utf8');
-    await handle.close();
+    try {
+      await handle.writeFile(payload, 'utf8');
+    } finally {
+      await handle.close();
+    }
     activeProcessLocks.add(lockPath);
     return {
       lockPath,
+      ownerId,
       async release() {
         activeProcessLocks.delete(lockPath);
-        await fs.unlink(lockPath).catch(() => {});
+        // Owner-checked release: NEVER unlink a lock that has already been taken over by another owner
+        try {
+          const current = JSON.parse(await fs.readFile(lockPath, 'utf8'));
+          if (current?.ownerId === ownerId) {
+            await fs.unlink(lockPath).catch(() => {});
+          }
+        } catch {
+          // Lock already gone or unreadable
+        }
       },
     };
   } catch (err) {
@@ -162,7 +198,15 @@ async function tryAcquireLockOnce(lockPath, ownerId, leaseMs) {
         await fs.unlink(lockPath).catch(() => {});
       }
     } catch {
-      await fs.unlink(lockPath).catch(() => {});
+      // Only remove an unreadable/empty lock file after grace window (avoid clobbering a sibling mid-write)
+      try {
+        const st = await fs.stat(lockPath);
+        if (Date.now() - st.mtimeMs > UNREADABLE_LOCK_GRACE_MS) {
+          await fs.unlink(lockPath).catch(() => {});
+        }
+      } catch {
+        // Already removed
+      }
     }
     return null;
   }
@@ -200,12 +244,14 @@ export async function acquireBrowserSlotLock({
 
   let candidates =
     poolConfig?.mode === 'pool'
-      ? poolConfig.slots.filter(s => (!strictSlot || !preferredSlot ? true : s.id === preferredSlot))
-      : [{ id: 'slot-0', lockPath, cdpEndpoint: 'http://127.0.0.1:9222' }];
+      ? poolConfig.slots
+          .filter(s => s && s.enabled !== false)
+          .filter(s => (!strictSlot || !preferredSlot ? true : s.id === preferredSlot))
+      : [{ id: 'slot-0', priority: 0, enabled: true, lockPath, cdpEndpoint: 'http://127.0.0.1:9222' }];
 
-  // Prioritize preferredSlot first when non-strict
+  // Prioritize preferredSlot first when non-strict, keeping priority order for the rest
   if (preferredSlot && !strictSlot) {
-    candidates = [...candidates].sort((a, b) => (a.id === preferredSlot ? -1 : b.id === preferredSlot ? 1 : 0));
+    candidates = [...candidates].sort((a, b) => (a.id === preferredSlot ? -1 : b.id === preferredSlot ? 1 : (a.priority ?? 99) - (b.priority ?? 99)));
   }
 
   const deadline = Date.now() + waitTimeoutMs;

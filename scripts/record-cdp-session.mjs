@@ -1,20 +1,25 @@
 #!/usr/bin/env node
 /**
- * Guarded E2E Recording & FFmpeg Evidence Transcoder (<= 30MB + cover image + ffprobe verification + 300s hard timeout).
+ * End-to-End Guarded CDP Screencast Recorder & FFmpeg Evidence Transcoder (zero npm dependencies, Node 22+).
  *
  * Modes:
- *   1. Encode a directory of ordered PNG/JPG frames captured via CDP/Playwright into a compressed MP4 + cover PNG:
+ *   1. capture — Attach directly to a Chrome CDP tab via built-in WebSocket (`Page.startScreencast`),
+ *                save ordered PNG frames for `--duration-sec`, then optionally encode directly to MP4:
+ *        node scripts/record-cdp-session.mjs capture \
+ *          --cdp http://127.0.0.1:9223 --frames-dir ./frames --duration-sec 10 [--out ./walkthrough.mp4]
+ *   2. encode  — Encode ordered PNG/JPG frames into <= 30MB H.264 MP4 + cover PNG + ffprobe duration check:
  *        node scripts/record-cdp-session.mjs encode \
  *          --frames-dir ./frames --out ./evidence/walkthrough.mp4 --cover ./evidence/cover.png [--fps 4] [--max-mb 30]
- *   2. Run any replay command under a strict 300s hard timeout (SIGKILL process group on hang) with optional lock release:
+ *   3. run     — Run any replay command under a strict 300s hard timeout (SIGKILL process group on hang)
+ *                with guaranteed `finally` lock-file cleanup (uses `process.exitCode`, NEVER `process.exit()` in try):
  *        node scripts/record-cdp-session.mjs run \
  *          --timeout-sec 300 [--lock-file /tmp/rec.lock] -- <command> [args...]
  */
 
 import { execFile, spawn } from 'node:child_process';
-import { stat, unlink } from 'node:fs/promises';
+import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
 const execFileAsync = promisify(execFile);
 
@@ -48,6 +53,72 @@ async function probeDurationMs(videoPath) {
   return Math.round(sec * 1000);
 }
 
+async function runCapture(flags) {
+  const cdpBase = (flags.cdp || 'http://127.0.0.1:9223').replace(/\/+$/, '');
+  const framesDir = resolve(flags['frames-dir'] || '');
+  const durationSec = Math.min(Number(flags['duration-sec'] || '15'), 300);
+  const urlMatch = flags['url-contains'] || '';
+  if (!flags['frames-dir']) throw new Error('capture requires --frames-dir');
+  if (typeof globalThis.WebSocket !== 'function') {
+    throw new Error('Built-in WebSocket required (Node.js >= 22)');
+  }
+
+  await mkdir(framesDir, { recursive: true });
+  const targets = await fetch(`${cdpBase}/json/list`).then(r => r.json());
+  const page = targets.find(t => t.type === 'page' && t.webSocketDebuggerUrl && (!urlMatch || (t.url || '').includes(urlMatch)));
+  if (!page) throw new Error(`No matching CDP page target found at ${cdpBase}`);
+
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  let cmdId = 0;
+  let frameIndex = 0;
+
+  const sendCdp = (method, params = {}) => {
+    cmdId += 1;
+    ws.send(JSON.stringify({ id: cmdId, method, params }));
+  };
+
+  await new Promise((resolveDone, rejectDone) => {
+    let stopTimer = null;
+    ws.addEventListener('error', err => rejectDone(new Error(`CDP WebSocket error: ${err.message || err}`)));
+    ws.addEventListener('open', () => {
+      sendCdp('Page.enable');
+      sendCdp('Page.startScreencast', { format: 'png', everyNthFrame: 1, maxWidth: 1440, maxHeight: 900 });
+      stopTimer = setTimeout(() => {
+        try {
+          sendCdp('Page.stopScreencast');
+        } catch {
+          // ignore
+        }
+        ws.close();
+        resolveDone();
+      }, durationSec * 1000);
+    });
+    ws.addEventListener('message', async ev => {
+      try {
+        const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : ev.data.toString());
+        if (msg.method === 'Page.screencastFrame' && msg.params?.data) {
+          frameIndex += 1;
+          const file = join(framesDir, `frame-${String(frameIndex).padStart(4, '0')}.png`);
+          await writeFile(file, Buffer.from(msg.params.data, 'base64'));
+          sendCdp('Page.screencastFrameAck', { sessionId: msg.params.sessionId });
+        }
+      } catch {
+        // ignore individual frame parse issues
+      }
+    });
+    ws.addEventListener('close', () => {
+      if (stopTimer) clearTimeout(stopTimer);
+      resolveDone();
+    });
+  });
+
+  if (frameIndex === 0) throw new Error('No screencast frames captured from CDP target');
+  if (flags.out) {
+    return runEncode({ ...flags, 'frames-dir': framesDir });
+  }
+  console.log(JSON.stringify({ ok: true, framesDir, frameCount: frameIndex }, null, 2));
+}
+
 async function runEncode(flags) {
   const framesDir = resolve(flags['frames-dir'] || '');
   const outPath = resolve(flags.out || '');
@@ -60,7 +131,6 @@ async function runEncode(flags) {
     throw new Error('encode requires --frames-dir and --out');
   }
 
-  // First pass: H.264 yuv420p web-playable MP4
   for (const crf of [28, 34, 40]) {
     await execFileAsync('ffmpeg', [
       '-y',
@@ -80,7 +150,6 @@ async function runEncode(flags) {
     }
   }
 
-  // Extract cover frame (first second)
   await execFileAsync('ffmpeg', ['-y', '-i', outPath, '-frames:v', '1', coverPath]);
 
   const durationMs = await probeDurationMs(outPath);
@@ -113,9 +182,10 @@ async function runGuardedCommand(flags, rest) {
       child.on('exit', (exitCode, signal) => resolveExit(exitCode ?? (signal ? 128 : 1)));
     });
     clearTimeout(timer);
-    if (timedOut) process.exit(124);
-    process.exit(code);
+    // CRITICAL (P0-2): Set process.exitCode instead of calling process.exit() so finally ALWAYS runs!
+    process.exitCode = timedOut ? 124 : code;
   } finally {
+    clearTimeout(timer);
     if (lockFile) await unlink(lockFile).catch(() => {});
   }
 }
@@ -123,13 +193,14 @@ async function runGuardedCommand(flags, rest) {
 async function main() {
   const [mode, ...argv] = process.argv.slice(2);
   const { flags, rest } = parseFlags(argv);
+  if (mode === 'capture') return runCapture(flags);
   if (mode === 'encode') return runEncode(flags);
   if (mode === 'run') return runGuardedCommand(flags, rest);
-  console.error('Usage: node scripts/record-cdp-session.mjs <encode|run> [options]');
-  process.exit(1);
+  console.error('Usage: node scripts/record-cdp-session.mjs <capture|encode|run> [options]');
+  process.exitCode = 1;
 }
 
 main().catch(err => {
   console.error(err.message);
-  process.exit(1);
+  process.exitCode = 1;
 });

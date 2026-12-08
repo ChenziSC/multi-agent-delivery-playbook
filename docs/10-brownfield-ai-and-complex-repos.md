@@ -52,7 +52,7 @@ flowchart LR
    - 不少老 Monorepo 的根级 `pnpm test` 存在空壳子包（`echo noTest`）或历史遗留失败用例。
    - **适配策略**：
      - 在仓库 `AGENTS.md` 中列出**按变更子包定向执行的精确单测命令**；
-     - 为历史红用例建立显式版本化的 `known-red-baseline.json`（记录用例名、关联缺陷单与失效日期），**门禁规则改为“零新增红用例 + 涉及本次修改文件的测试 100% 全绿”**，防止每次交付都被无关存量噪音打回。
+     - 为历史红用例建立显式版本化的 `known-red-baseline.json`（参见 [known-red-baseline.schema.json](../specs/schemas/known-red-baseline.schema.json) 与可执行比对脚本 [scripts/check-red-baseline.mjs](../scripts/check-red-baseline.mjs)，记录用例名、关联缺陷单与硬失效日期），**门禁规则改为“零新增红用例 + 零过期基线 + 涉及本次修改文件的测试 100% 全绿”**，防止每次交付都被无关存量噪音打回。
 
 ---
 
@@ -77,7 +77,7 @@ flowchart LR
 | 产物形态 | 推荐验收模式 | 运行身份与泳道处理原则 |
 |---|---|---|
 | 标准独立前后端服务 | `full` | 接入标准 `X-Runtime-Identity` + `readDeployments()` 探活 |
-| 微前端宿主 + 动态加载子应用（如 Module Federation / 动态清单挂载） | `full`（需子应用级清单）或 `ui-human` | 宿主 HTML 的单一 `<script>` 无法证明子应用版本，须输出**子应用级多产物运行身份清单**；在清单未就绪前先走 `ui-human` 或 `commit` |
+| 微前端宿主 + 动态加载子应用（如 Module Federation / 动态清单挂载） | `full`（需子应用级清单）或 `ui-human` | 宿主 HTML 的单一 `<script>` 无法证明子应用版本，须使用 [webpack-rspack-manifest-plugin.mjs](../templates/runtime-identity/webpack-rspack-manifest-plugin.mjs) 输出符合 [runtime-identity-manifest.schema.json](../specs/schemas/runtime-identity-manifest.schema.json) 的**子应用级多产物运行身份清单**；非 HTTP RPC 后端可参考 [rpc-middleware-probe.go](../templates/runtime-identity/rpc-middleware-probe.go)；清单未就绪前先走 `ui-human` 或 `commit` |
 | 生产远程共享组件 / 动态配置组件 / 需人工改配置中心的产物 | `commit` 或 `blocked` 人工闸门 | 严禁 Agent 直接修改生产配置中心或绕过发布列车；产出构建产物/变更说明后按 `blocked` 显式升级给人类审批发布 |
 | 复杂多域名泳道（静态清单 + 网关 + BFF） | 实测选型 | 若业务明确声明“单加请求头不生效”（例如静态资源清单走独立域名或 Cookie 注入），Phase 2 前必须先用最小冒烟用例实测 `context.route()` 全域名覆盖 vs 代理模式，**严禁未经实测直接假设单域名 Header 生效** |
 

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/multi-agent-delivery-playbook/schemas/known-red-baseline.schema.json",
+  "title": "Known Red Test Baseline (known-red-baseline.json)",
+  "description": "Explicitly tracked, expiry-bounded legacy failing tests so brownfield monorepos enforce 'zero new regressions' without hiding fresh defects.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "repository", "entries"],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "1.0" },
+    "repository": { "type": "string", "minLength": 1 },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["testId", "ticket", "owner", "expiresOn", "reason"],
+        "properties": {
+          "testId": { "type": "string", "minLength": 1, "description": "Stable test identifier (e.g. file::suite::case)." },
+          "ticket": { "type": "string", "minLength": 1, "description": "Issue/bug tracker ID owning remediation." },
+          "owner": { "type": "string", "minLength": 1 },
+          "expiresOn": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "description": "YYYY-MM-DD hard expiry date." },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

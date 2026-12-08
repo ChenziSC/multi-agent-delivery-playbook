@@ -116,7 +116,7 @@ flowchart TB
 - [L1 网关 5 大标准原语契约](specs/gateway-primitives.md)（含 `dispatch` / `result` / `interrupt` / `captures` / `cards` / `roles/prompt` 完整 HTTP 定义）
 - [L2 ↔ L3 通用 Adapter 契约](specs/adapter-contract.md)
 - [通用运行身份规范 `X-Runtime-Identity`](specs/runtime-identity-spec.md)
-- 5 套与 L2 内核零漂移的运行期 JSON Schema：[task-spec](specs/schemas/task-spec.schema.json) · [stage-output](specs/schemas/stage-output.schema.json) · [clarifications](specs/schemas/clarifications.schema.json) · [case-plan](specs/schemas/case-plan.schema.json) · [delivery-report](specs/schemas/delivery-report.schema.json)
+- 7 套与 L2/L3 内核零漂移的运行期 JSON Schema：[task-spec](specs/schemas/task-spec.schema.json) · [stage-output](specs/schemas/stage-output.schema.json) · [clarifications](specs/schemas/clarifications.schema.json) · [case-plan](specs/schemas/case-plan.schema.json) · [delivery-report](specs/schemas/delivery-report.schema.json) · [known-red-baseline](specs/schemas/known-red-baseline.schema.json) · [runtime-identity-manifest](specs/schemas/runtime-identity-manifest.schema.json)
 
 ### 4. Clean-Room 模板、探针与可执行运维脚本（`templates/` & `scripts/`）
 - **脱敏通用 Skills 模板库（9 套）**：[templates/skills/](templates/skills/)
@@ -131,6 +131,7 @@ flowchart TB
   - [scripts/sync-role-prompts.mjs](scripts/sync-role-prompts.mjs) / [scripts/push-role-prompts.mjs](scripts/push-role-prompts.mjs) —— SSOT 提示词编译、`--check` 漂移守卫与网关推送回读校验
   - [scripts/sync-skills.sh](scripts/sync-skills.sh) —— 单 Skill 精准同步（防误删同机其他平台 Skill）
   - [scripts/worktree-lifecycle.sh](scripts/worktree-lifecycle.sh) —— 隔离 Worktree 准备与同分支锁安全 detach 解锁
-  - [scripts/server-browser-slot.sh](scripts/server-browser-slot.sh) / [scripts/record-cdp-session.mjs](scripts/record-cdp-session.mjs) —— 持久化 Xpra+Chrome 槽位启动/看门狗与 ≤30MB 300s 硬超时录屏转码
+  - [scripts/server-browser-slot.sh](scripts/server-browser-slot.sh) / [scripts/record-cdp-session.mjs](scripts/record-cdp-session.mjs) —— 持久化 Xpra+Chrome 槽位启停/看门狗与零依赖 CDP 抽帧 + ≤30MB 300s 硬超时录屏转码
+  - [scripts/check-red-baseline.mjs](scripts/check-red-baseline.mjs) —— 存量红用例基线差异与过期守卫（零新增回归门禁）
   - [scripts/validate-contracts.mjs](scripts/validate-contracts.mjs) —— 复用 `reference-runtime/src/evidence.mjs` 的离线契约校验器
   - [scripts/sanitize-check.sh](scripts/sanitize-check.sh) —— Clean-Room 脱敏、JSON 语法与相对链接自检脚本

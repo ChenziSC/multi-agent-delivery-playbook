@@ -63,9 +63,17 @@ export class HttpGatewayClient {
     );
   }
 
-  // --- L3 Messaging, Capture, Approval Cards, Sessions & Role Prompts ---
+  // --- L3 Messaging (with restart-proof idempotency lookup & read-back), Capture, Cards, Sessions, Role Prompts ---
   sendMessage(payload) {
     return this.#request('POST', '/gateway/messages/send', payload);
+  }
+
+  findMessageByIdempotencyKey(idempotencyKey) {
+    return this.#request('GET', `/gateway/messages/by-idempotency/${encodeURIComponent(idempotencyKey)}`);
+  }
+
+  readMessage(messageId) {
+    return this.#request('GET', `/gateway/messages/${encodeURIComponent(messageId)}`);
   }
 
   openCapture(payload) {

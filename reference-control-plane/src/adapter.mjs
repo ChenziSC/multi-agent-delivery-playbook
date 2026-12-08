@@ -2,8 +2,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { digest, sourcesDigest } from '../../reference-runtime/src/evidence.mjs';
+import { digest, readEvidence, sourcesDigest } from '../../reference-runtime/src/evidence.mjs';
 import { computeChangedFiles, computeRevalidationPlan } from './revalidation.mjs';
+import { normalizeMessageContent } from './leader-router.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -26,14 +27,24 @@ async function saveEvidence(taskRoot, relPath, value) {
   return { path: relPath, sha256: digest(bytes) };
 }
 
+async function readOptionalFile(fullPath) {
+  try {
+    return await readFile(fullPath);
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
 /**
  * Concrete runnable L3 DeliveryAdapter implementing the unified 10-method contract
  * (specs/adapter-contract.md) 1:1 with reference-runtime/src/runtime.mjs.
  *
- * Includes:
- * - Same-commit live-ready deployment reuse (skips redundant builds when live runtime identity already matches)
- * - Fail-Closed scoped re-validation planner via computeRevalidationPlan()
- * - Idempotent report delivery with execute + reconcile protection
+ * Fail-Closed by default:
+ * - Production mode (`allowMockVerifiers = false`) verifies git commits locally and REQUIRES
+ *   real `deploymentVerifier` / `previewVerifier` implementations for `full` / `ui-human` modes.
+ * - Only explicit `allowMockVerifiers: true` (local `demo` & unit tests) permits synthesized
+ *   deployment/preview audit evidence.
  */
 export function createReferenceAdapter({
   platformId = 'acme-reference',
@@ -47,15 +58,15 @@ export function createReferenceAdapter({
     incident: 'bot_incident',
   },
   repoLocalPaths = {},
-  verifyGitLocally = false,
+  allowMockVerifiers = false,
+  verifyGitLocally = !allowMockVerifiers,
   changedFilesResolver = null,
   deploymentVerifier = null,
   previewVerifier = null,
   highRiskPatterns = undefined,
 }) {
-  // Tracks already-verified live deployments per (taskId, targetId, sourceDigest) for same-commit reuse
+  // Tracks verified live deployments for same-commit live-ready reuse
   const liveDeployments = new Map();
-  const sentReportMessageIds = new Map();
 
   return {
     platformId,
@@ -85,19 +96,56 @@ export function createReferenceAdapter({
           const item = data.preflightChecks?.[dim];
           if (!item || !item.evidence || item.hasUnresolvedFork === true) return false;
         }
-        return true;
       } catch (err) {
-        if (err.code === 'ENOENT') return true; // Optional in lightweight flows until architecture writes it
-        return false;
+        if (err.code !== 'ENOENT') return false;
       }
+
+      // If inputs were already sealed for this revision, verify sealed design/clarification hashes have not been tampered with
+      const sealRaw = await readOptionalFile(join(task.spec.root, 'sealed-inputs.json'));
+      if (sealRaw) {
+        const sealed = JSON.parse(sealRaw.toString('utf8'));
+        if (sealed.revision === task.revision) {
+          if (sealed.planRef) {
+            try {
+              await readEvidence(task.spec.root, sealed.planRef);
+            } catch {
+              return false;
+            }
+          }
+          if (sealed.clarificationsSha256) {
+            const clarBytes = await readOptionalFile(clarFile);
+            if (!clarBytes || digest(clarBytes) !== sealed.clarificationsSha256) return false;
+          }
+        }
+      }
+      return true;
     },
 
     async sealInputs(task) {
       const ok = await this.checkInputs(task);
       if (!ok) return false;
+
+      let planRef = null;
+      if (task.facts?.architecture?.plan) {
+        // Verify exact SHA-256 integrity of sealed architecture plan before recording seal
+        await readEvidence(task.spec.root, task.facts.architecture.plan);
+        planRef = task.facts.architecture.plan;
+      } else {
+        const fallbackDesign = await readOptionalFile(join(task.spec.root, 'design.md'));
+        if (fallbackDesign) {
+          planRef = { path: 'design.md', sha256: digest(fallbackDesign) };
+        }
+      }
+
+      const clarBytes = await readOptionalFile(join(task.spec.root, 'clarifications.json'));
+      const clarificationsSha256 = clarBytes ? digest(clarBytes) : null;
+
       await saveEvidence(task.spec.root, 'sealed-inputs.json', {
         taskId: task.id,
         revision: task.revision,
+        planRef,
+        clarificationsSha256,
+        sourcesDigest: sourcesDigest(task.facts?.development?.sources ?? task.spec.sources),
         sealedAt: new Date().toISOString(),
       });
       return true;
@@ -124,18 +172,31 @@ export function createReferenceAdapter({
         }
       }
 
+      // Include any persisted human resume guidance (`@Leader 继续: <hint>`)
+      let guidanceHint = '';
+      const guidanceRaw = await readOptionalFile(join(task.spec.root, 'stage-guidance.json'));
+      if (guidanceRaw) {
+        try {
+          const parsed = JSON.parse(guidanceRaw.toString('utf8'));
+          if (parsed?.hint) guidanceHint = `\nHuman resume guidance: ${parsed.hint}`;
+        } catch {
+          // ignore malformed optional guidance
+        }
+      }
+
       return {
         actor,
         request: {
           target: { botId: actor, sessionId },
           options: { idempotencyKey: key, visibility: 'silent' },
-          prompt: `Read ${join(task.spec.root, input.path)} and atomically write stage result JSON to ${join(task.spec.root, output)}.`,
+          prompt: `Read ${join(task.spec.root, input.path)} and atomically write stage result JSON to ${join(task.spec.root, output)}.${guidanceHint}`,
           meta: {
             taskId: task.id,
             workKey: key,
             stage: task.stage,
             inputPath: input.path,
             outputPath: output,
+            ...(guidanceHint ? { hasGuidance: true } : {}),
             ...(revalidation ? { revalidationMode: revalidation.mode } : {}),
           },
         },
@@ -175,7 +236,11 @@ export function createReferenceAdapter({
           continue;
         }
 
-        // Default reference behavior: support same-commit live-ready reuse when cached run exists
+        // Fail-Closed in production unless allowMockVerifiers: true is explicitly opted in for local demo/tests
+        if (!allowMockVerifiers) {
+          throw new Error(`deployment_verifier_required:${target.id}`);
+        }
+
         if (existing && existing.status === 'succeeded' && existing.sourceDigest === version) {
           const reuseEv = await saveEvidence(
             task.spec.root,
@@ -223,6 +288,9 @@ export function createReferenceAdapter({
       if (typeof previewVerifier === 'function') {
         return previewVerifier({ task, proposal, sources, version });
       }
+      if (!allowMockVerifiers) {
+        throw new Error(`preview_verifier_required:${task.id}`);
+      }
       const url = proposal?.url ?? task.spec.targets?.[0]?.previewBaseUrl ?? `https://preview-${task.id}.example.com`;
       const ev = await saveEvidence(task.spec.root, `evidence/preview-${version.slice(0, 8)}.json`, {
         url,
@@ -251,6 +319,18 @@ export function createReferenceAdapter({
 
     async deliverReport(task, { report, expected, workKey, operation }) {
       const opKey = `report:${workKey}`;
+      const marker = `[report:${expected.contentDigest.slice(0, 12)}]`;
+      const content = `📦 **交付完成**：${task.spec.title ?? task.id} ${marker}\n\n${report.toString('utf8').slice(0, 1500)}`;
+
+      const verifyReadBack = async messageId => {
+        if (typeof gateway.readMessage !== 'function') return;
+        const fetched = await gateway.readMessage(messageId);
+        const normalized = normalizeMessageContent(fetched);
+        if (!normalized.includes(marker)) {
+          throw new Error(`report_readback_verification_failed:${messageId}`);
+        }
+      };
+
       return operation(
         opKey,
         { destination: expected.destination, contentDigest: expected.contentDigest },
@@ -261,15 +341,18 @@ export function createReferenceAdapter({
               botId: task.spec.roles?.leader?.botId ?? roleBots.leader,
               channelId: expected.destination,
               format: 'markdown',
-              content: `📦 **交付完成**：${task.spec.title ?? task.id}\n\n${report.toString('utf8').slice(0, 1500)}`,
+              content,
             });
-            sentReportMessageIds.set(opKey, res.messageId);
+            await verifyReadBack(res.messageId);
             return { ...expected, status: 'delivered', messageId: res.messageId };
           },
+          // Restart-proof reconcile: queries L1 Gateway persistent history by idempotencyKey
           reconcile: async () => {
-            const msgId = sentReportMessageIds.get(opKey);
-            if (!msgId) return null;
-            return { ...expected, status: 'delivered', messageId: msgId };
+            if (typeof gateway.findMessageByIdempotencyKey !== 'function') return null;
+            const lookup = await gateway.findMessageByIdempotencyKey(opKey);
+            if (!lookup?.found || !lookup.message?.messageId) return null;
+            await verifyReadBack(lookup.message.messageId);
+            return { ...expected, status: 'delivered', messageId: lookup.message.messageId };
           },
         },
       );

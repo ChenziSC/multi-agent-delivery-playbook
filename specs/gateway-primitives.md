@@ -204,6 +204,12 @@ L2 `DeliveryRuntime` 直接依赖以下 3 个回合控制原语（缺一不可�
 }
 ```
 
+#### 5.6 跨重启幂等查重与发后回读验真（用于 `deliverReport` `reconcile`）
+- **按幂等键查询历史消息**：`GET /gateway/messages/by-idempotency/{idempotencyKey}`
+  - 返回 `{ "found": true, "message": { "messageId": "om_msg_999", ... } }` 或 `{ "found": false }`；当发送请求因网络中断丢回包甚至控制面重启时，L3 `reconcile()` 通过此接口查重确认真实送达状态，彻底消灭重复发报告。
+- **按 `messageId` 回读消息正文**：`GET /gateway/messages/{messageId}`
+  - 返回 IM 真实落地后的消息结构，供 L3 经 `normalizeMessageContent()` 核验关键标记与内容完整性。
+
 ---
 
 ## 3. 五大原语跨平台映射速查

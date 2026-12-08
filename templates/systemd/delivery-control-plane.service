@@ -5,6 +5,9 @@ After=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h/multi-agent-delivery-playbook
+# Explicit PATH prevents Pitfall #11 when Node 22+ is installed via nvm/fnm/custom prefix;
+# override NODE22_BIN in control-plane.env if your node binary lives elsewhere.
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
 EnvironmentFile=%h/.config/multi-agent-delivery/control-plane.env
 ExecStart=/usr/bin/env node %h/multi-agent-delivery-playbook/reference-control-plane/src/server.mjs
 Restart=always

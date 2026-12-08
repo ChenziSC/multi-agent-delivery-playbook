@@ -1,5 +1,5 @@
 import { mkdir, realpath } from 'node:fs/promises';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export class AdmissionError extends Error {
   constructor(code, message) {
@@ -12,10 +12,34 @@ export class AdmissionError extends Error {
 const ACTIVE_STATUSES = new Set(['active', 'paused']);
 
 /**
+ * Resolve canonical path even if the leaf directory does not yet exist:
+ * walks up to the deepest existing ancestor, calls realpath() on it,
+ * and appends the remaining non-existent tail segments.
+ * Handles both symlinked $HOME hosts AND detects internal symlink escapes.
+ */
+export async function resolveCanonicalPath(targetPath) {
+  const abs = resolve(targetPath);
+  const tail = [];
+  let cursor = abs;
+  while (true) {
+    try {
+      const real = await realpath(cursor);
+      return tail.length > 0 ? join(real, ...tail.reverse()) : real;
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+      const parent = dirname(cursor);
+      if (parent === cursor) return abs;
+      tail.push(cursor.slice(parent.length + (parent.endsWith(sep) ? 0 : 1)));
+      cursor = parent;
+    }
+  }
+}
+
+/**
  * 5-Fold Concurrency & Isolation Admission Controller:
  *  1. Chat exclusivity (one active/paused task per destination channel)
  *  2. Preview environment exclusivity + task-scoped naming + envPattern check
- *  3. Realpath workspace escape prevention (every workspace strictly under <task.root>/workspace/)
+ *  3. Realpath workspace escape prevention (both root and ws.path canonicalized!)
  *  4. Physical role isolation (distinct Bot AppIDs across roles; developer !== reviewer)
  *  5. Target whitelist enforcement (when configured on platformConfig)
  */
@@ -76,7 +100,7 @@ export async function validateAdmission(spec, existingTasks = [], platformConfig
     }
   }
 
-  // [3] Realpath workspace boundary enforcement
+  // [3] Realpath workspace boundary enforcement (canonicalizes BOTH workspaceRoot and candidate ws.path)
   if (Array.isArray(spec.workspaces) && spec.workspaces.length > 0) {
     const workspaceRoot = resolve(spec.root, 'workspace');
     await mkdir(workspaceRoot, { recursive: true, mode: 0o700 });
@@ -85,12 +109,12 @@ export async function validateAdmission(spec, existingTasks = [], platformConfig
       if (!ws?.path || !isAbsolute(ws.path)) {
         throw new AdmissionError('workspace_escape', `Workspace path must be absolute: ${ws?.path}`);
       }
-      const candidate = resolve(ws.path);
-      const rel = relative(realRoot, candidate);
+      const canonicalCandidate = await resolveCanonicalPath(ws.path);
+      const rel = relative(realRoot, canonicalCandidate);
       if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
         throw new AdmissionError(
           'workspace_escape',
-          `Workspace "${ws.path}" escapes isolated root "${realRoot}"`,
+          `Workspace "${ws.path}" (canonical "${canonicalCandidate}") escapes isolated root "${realRoot}"`,
         );
       }
     }

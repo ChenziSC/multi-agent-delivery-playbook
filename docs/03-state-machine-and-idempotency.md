@@ -147,7 +147,7 @@ L2 内核通过确定性函数 `sourcesDigest(sources)` 从数学上锁死这一
 ### 4.1 部署层：单目标同 Commit 既有 Run 实时探活复用（跨 `revision` & 多仓局部返工通用）
 
 - **粒度纠偏**：部署幂等键应绑定在**单目标粒度 `(taskId, targetId, targetCommit)`**，而不是绑定 `revision` 或全仓合并的 `sourcesDigest`；
-- **复用条件**：触发新部署流水线前，先查询该隔离目标环境是否已存在 `status === 'succeeded'` 且精确匹配 `(spaceName, profile, repository, commit, environment)` 的既有 Run，并对其执行**当下实时探活（如 `--refresh-readiness` + `X-Runtime-Identity` 五要素验真）**：
+- **复用条件**：触发新部署流水线前，先查询该隔离目标环境是否已存在 `status === 'succeeded'` 且精确匹配 `(taskId, target.id, repository, commit, target.environment)` 的既有 Run，并对其执行**当下实时探活（如 `--refresh-readiness` + `X-Runtime-Identity` 五要素验真）**：
   - 实时就绪 → 直接复用该 `runId`（省去 15–30 分钟构建部署，且保留完整的 `facts.deployment` 证据链）；
   - 实例异常/漂移 → 自动回退触发新部署。
 - **兼容性**：天然同时覆盖「**升 `revision` 后开发 0 代码改动**」与「**多仓任务返工只改了其中一个仓**」两类场景，同时与“方案期把全程零改动仓移出 `targets`”保持正交互补。

@@ -125,6 +125,29 @@ export function createMockGatewayServer({ onDispatch } = {}) {
         return sendJson(res, 200, result);
       }
 
+      // [Primitive 5.6] GET /gateway/messages/by-idempotency/:key (restart-proof reconcile lookup)
+      m = path.match(/^\/gateway\/messages\/by-idempotency\/([^/]+)$/);
+      if (method === 'GET' && m) {
+        const key = decodeURIComponent(m[1]);
+        const found = messages.find(entry => entry.idempotencyKey === key);
+        if (!found) return sendJson(res, 200, { found: false });
+        return sendJson(res, 200, { found: true, message: found });
+      }
+
+      // [Primitive 5.7] GET /gateway/messages/:messageId (post-publish read-back verification)
+      m = path.match(/^\/gateway\/messages\/([^/]+)$/);
+      if (method === 'GET' && m) {
+        const msgId = decodeURIComponent(m[1]);
+        const found = messages.find(entry => entry.messageId === msgId);
+        if (!found) return sendJson(res, 404, { error: 'message_not_found' });
+        return sendJson(res, 200, {
+          messageId: found.messageId,
+          channelId: found.channelId,
+          text: found.content ?? '',
+          sentAt: found.sentAt,
+        });
+      }
+
       // [Primitive 2] Captures: open / poll / ack / delete
       if (method === 'POST' && path === '/gateway/captures') {
         const body = await readJsonBody(req);

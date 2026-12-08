@@ -28,10 +28,12 @@ services:
     container_name: delivery-l2-l3-control-plane
     working_dir: /srv/playbook
     environment:
+      CONTROL_PLANE_HOST: "0.0.0.0"
       CONTROL_PLANE_PORT: "18790"
       GATEWAY_BASE_URL: "http://gateway:18780"
       DELIVERY_DB_PATH: "/var/lib/multi-agent-delivery/state.sqlite"
       PLATFORM_ID: "${PLATFORM_ID:-acme-reference}"
+      ALLOW_MOCK_VERIFIERS: "${ALLOW_MOCK_VERIFIERS:-true}"
     volumes:
       - ../..:/srv/playbook:ro
       - delivery-state:/var/lib/multi-agent-delivery

@@ -153,20 +153,42 @@ test('worktree-lifecycle.sh safely detaches a clean stale worktree holding the t
 
   await execFileAsync('bash', [
     join(REPO_ROOT, 'scripts/worktree-lifecycle.sh'),
+    '--mode', 'new',
     '--repo', repo,
     '--worktree', wt1,
     '--branch', 'feat/shared-pr',
     '--base', 'main',
   ]);
 
-  // Second task reuses the same unmerged branch -> cleanly detaches wt1 and mounts wt2
+  // Add a real commit on feat/shared-pr in wt1 so we verify reuse preserves it!
+  await writeFile(join(wt1, 'feature.txt'), 'pr-commit-data\n');
+  await execFileAsync('git', ['add', 'feature.txt'], { cwd: wt1 });
+  await execFileAsync('git', ['commit', '-m', 'feat: add feature.txt'], { cwd: wt1 });
+  const { stdout: expectedSha } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: wt1 });
+
+  // --mode new MUST refuse to clobber existing branch!
+  await assert.rejects(
+    execFileAsync('bash', [
+      join(REPO_ROOT, 'scripts/worktree-lifecycle.sh'),
+      '--mode', 'new',
+      '--repo', repo,
+      '--worktree', wt2,
+      '--branch', 'feat/shared-pr',
+      '--base', 'main',
+    ]),
+    /already exists/,
+  );
+
+  // --mode reuse cleanly detaches wt1 and mounts wt2 WITH ALL EXISTING COMMITS PRESERVED!
   const { stdout } = await execFileAsync('bash', [
     join(REPO_ROOT, 'scripts/worktree-lifecycle.sh'),
+    '--mode', 'reuse',
     '--repo', repo,
     '--worktree', wt2,
     '--branch', 'feat/shared-pr',
-    '--base', 'main',
   ]);
   assert.match(stdout, /Detaching clean stale worktree/);
-  assert.match(stdout, /OK: Worktree ready/);
+  assert.match(stdout, /commits preserved/);
+  const { stdout: reusedSha } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: wt2 });
+  assert.equal(reusedSha.trim(), expectedSha.trim());
 });

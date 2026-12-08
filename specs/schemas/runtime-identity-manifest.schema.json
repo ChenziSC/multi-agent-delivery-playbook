@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/multi-agent-delivery-playbook/schemas/runtime-identity-manifest.schema.json",
+  "title": "Micro-Frontend Multi-App Runtime Identity Manifest",
+  "description": "Emitted by Webpack/Rspack/Module-Federation builds so L3 readDeployments & Validator verify BOTH host shell and every mounted remote sub-application.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "host", "subapps"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "host": { "$ref": "#/$defs/identityRecord" },
+    "subapps": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/identityRecord" }
+    }
+  },
+  "$defs": {
+    "identityRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["application_id", "repository", "commit", "artifact_id", "environment", "dirty", "built_at"],
+      "properties": {
+        "application_id": { "type": "string", "minLength": 1 },
+        "repository": { "type": "string", "minLength": 1 },
+        "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "artifact_id": { "type": "string", "minLength": 1 },
+        "environment": { "type": "string", "minLength": 1 },
+        "dirty": { "type": "boolean" },
+        "built_at": { "type": "string", "format": "date-time" },
+        "entry_url": { "type": "string", "format": "uri" }
+      }
+    }
+  }
+}

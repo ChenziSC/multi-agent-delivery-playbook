@@ -122,7 +122,7 @@ async function runLocalDemo() {
 
   const gwAddr = await mockGw.listen(0);
   const gateway = new HttpGatewayClient({ baseUrl: gwAddr.baseUrl });
-  const adapter = createReferenceAdapter({ platformId: 'acme-demo', gateway });
+  const adapter = createReferenceAdapter({ platformId: 'acme-demo', gateway, allowMockVerifiers: true });
   const cp = createControlPlaneServer({ database: dbPath, gateway, adapter });
   const cpAddr = await cp.listen(0);
 

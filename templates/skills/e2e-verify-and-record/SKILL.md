@@ -1,6 +1,6 @@
 ---
 name: e2e-verify-and-record
-description: 通过单槽浏览器文件锁与请求级流量染色，在真实预览环境中按封存 case-plan.json 逐条执行 Playwright 自动化断言、保存独立编号截图与分段录屏，输出 observations.json。适用于 Phase 2 full 模式的 Validator 角色。
+description: 通过多槽/单槽浏览器文件锁与请求级流量染色，在真实预览环境中按封存 case-plan.json 逐条执行 Playwright 自动化断言、保存独立编号截图与分段录屏，输出 output.json 顶层 results[]。适用于 Phase 2 full 模式的 Validator 角色。
 ---
 
 # 真机端到端验收与分段录屏（E2E Verify & Record）
@@ -37,7 +37,7 @@ description: 通过单槽浏览器文件锁与请求级流量染色，在真实�
 
 ### 第 4 步：归因、数据清理与锁释放
 1. 在 `finally` 块中执行每条 Case 的 `cleanup` 清理测试脏数据，并释放浏览器单槽锁；
-2. 将全量结果写入 `observations.json`（符合 `case-plan.schema.json`）：
+2. 将全量结果写入 `output.json` 顶层的 `results[]`（符合 `stage-output.schema.json`，所有证据均为 `{ path, sha256 }`）：
    - 全部阻断断言通过 → `outcome: "passed"`；
    - 真实产品缺陷 → `outcome: "failed"`, `failureKind: "product"`（自动回流 Developer 修复）；
    - 账号失效/外部依赖宕机 → `outcome: "blocked"`, `blocker.kind: "environment" | "auth"`。

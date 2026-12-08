@@ -9,9 +9,9 @@ description: 对预览环境的所有受测服务与前端静态入口探测 X-R
 > **受管模式兼容**：只读探测，不修改任何源码或环境状态。
 
 ## 项目定制占位符（接入前替换）
-- **后端服务探针地址**：`[TODO: 例如 https://api-<spaceName>.preview.example.com/_runtime/identity]`
+- **后端服务探针地址**：`[TODO: 例如 https://api-<environment>.preview.example.com/_runtime/identity]`
 - **前端 SPA 探针方式**：`[TODO: 例如抓取 previewUrl 的 HTML 并解析 <script type="application/json" id="runtime-static-identity">]`
-- **流量染色头（如使用网关路由）**：`[TODO: 例如 X-Preview-Space: <spaceName>]`
+- **流量染色头（如使用网关路由）**：`[TODO: 例如 X-Preview-Env: <environment>]`
 - **多副本采样次数**：`[TODO: 默认 3 次，至少 >= 3]`
 
 ## 标准校验流程（执行任何业务用例前必做）

@@ -352,6 +352,7 @@ test('End-to-end HTTP Control Plane runs walkthrough task-spec + case-plan with 
   const adapter = createReferenceAdapter({
     platformId: spec.platformId,
     gateway,
+    allowMockVerifiers: true,
     changedFilesResolver: async () => ['acme/order-api:internal/handler/status_validator.go'],
   });
   const cp = createControlPlaneServer({

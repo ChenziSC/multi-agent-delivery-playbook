@@ -48,7 +48,7 @@
 
 | 文件 | 用途 |
 |---|---|
-| [botmux.config.example.json](botmux.config.example.json) | 6 Bot 路由与控制面插件配置示例（指向真实 `./reference-control-plane/src/server.mjs`） |
+| [botmux.config.example.json](botmux.config.example.json) | 6 Bot 路由与控制面插件声明**示意模板**（实际对接特定版本 `deepcoldy/botmux` 或自建 HTTP Admin Bridge 时，按上游真实配置 Schema 映射字段） |
 | [card-actions.example.json](card-actions.example.json) | 网关交互审批卡动作声明模板（`delivery.approve` / `delivery.reject` / `delivery.resume`） |
 | [cli-commands.example.json](cli-commands.example.json) | 网关插件挂载的 L3 控制面 CLI 命令清单模板 |
 | [.env.example](.env.example) | 敏感凭证环境变量模板（严禁提交真实 `.env`） |
