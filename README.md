@@ -134,3 +134,6 @@ flowchart TB
   - [scripts/gc-archived-tasks.sh](scripts/gc-archived-tasks.sh) —— 终态任务重型 Worktree/构建产物垃圾回收（完整保留不可变 `evidence/` 审计链）
   - [scripts/validate-contracts.mjs](scripts/validate-contracts.mjs) —— 复用 `reference-runtime/src/evidence.mjs` 的离线契约校验器
   - [scripts/sanitize-check.sh](scripts/sanitize-check.sh) —— Clean-Room 脱敏、JSON 语法与相对链接自检脚本
+
+### 5. 架构演进提案（`rfcs/`，规划概念 · 暂未实现）
+- [rfcs/README.md](rfcs/README.md) —— 独立存放的后续演进方向与架构基底（**尚未实现，初次接入请忽略**），涵盖软故障自愈与双档心跳、纯只读观测看板与交付后复盘、验证侧多槽扇出与前置铺底、以及 L3 轻量 Epic 父子编排。
