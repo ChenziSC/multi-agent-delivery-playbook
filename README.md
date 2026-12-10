@@ -1,6 +1,12 @@
-# Multi-Agent Delivery Playbook
+# 多机器人软件交付工程蓝图（Multi-Agent Delivery Playbook）
 
-> **一句话核心结论**：面向复杂多仓研发场景的**确定性多机器人端到端交付体系**——既是体系化工程教材，也是一套**零外部依赖、契约严格自洽、5 秒可本地跑通 7 阶段闭环的 L2/L3 参考工程与运维工具链**。通过 **L1–L4 四层解耦架构 + 6 角色物理隔离 + SQLite 幂等状态机 + 运行身份强绑定验真**，把人工介入压缩为“澄清 → 审批 → 终验”3 个低频锚点，同时守住独立审查与真机验收的质量下限。
+`multi-agent-delivery-playbook` 是一套面向复杂多仓研发场景的**确定性多机器人端到端交付体系**——既是体系化工程手册，也是一套**零外部依赖、契约严格自洽、5 秒可本地跑通 7 阶段闭环的 L2/L3 参考工程与运维工具链**。通过 **L1–L4 四层解耦架构 + 6 角色物理隔离 + SQLite 幂等状态机 + 运行身份强绑定验真**，把人工介入压缩为“澄清 → 审批 → 终验”3 个低频锚点，同时守住独立审查与真机验收的质量下限。
+
+> 与 [agent-engineering-foundation](https://github.com/ChenziSC/agent-engineering-foundation)（面向单项目的 Coding Agent 治理脚手架与领域 Skill 库）互补，本仓聚焦**跨角色、多阶段、可无人值守推进的多机器人研发交付流水线与平台控制面**。
+
+| 本仓直接提供 | 生产落地按需补齐 |
+| --- | --- |
+| L2 确定性状态机内核（`reference-runtime/`）、L3 可运行控制面 + CLI + 本地 Mock L1 网关（`reference-control-plane/`）、L4 探针/浏览器池/录屏/宿主机运维脚本、10 章工程手册与 7 套运行期契约 | 真实 IM 厂商网关（如 `deepcoldy/botmux` 对接飞书/企微/Slack，按 [specs/gateway-primitives.md](specs/gateway-primitives.md) 接入）与业务私有部署/发布 SDK（替换 [reference-control-plane/src/adapter.mjs](reference-control-plane/src/adapter.mjs) 外部调用点） |
 
 ---
 
@@ -18,8 +24,6 @@ npm test
 # 3. 宿主机启动前体检
 npm run doctor
 ```
-
-> **仓库边界坦诚说明**：本仓库提供完整的 **L2 确定性内核（`reference-runtime/`）**、**L3 可运行控制面 + CLI + 本地 Mock L1 网关（`reference-control-plane/`）** 与 **L4 探针/浏览器池/录屏/宿主机运维脚本**；**不内置**特定 IM 厂商的网关二进制（如 `deepcoldy/botmux` 本体）或强耦合具体业务的私有发布 SDK——生产环境对接飞书/企微/Slack 时，只需按 [specs/gateway-primitives.md](specs/gateway-primitives.md) 接入真实 L1 网关，并替换 [reference-control-plane/src/adapter.mjs](reference-control-plane/src/adapter.mjs) 中的外部平台调用点即可。
 
 ---
 
@@ -137,3 +141,9 @@ flowchart TB
 
 ### 5. 架构演进提案（`rfcs/`，规划概念 · 暂未实现）
 - [rfcs/README.md](rfcs/README.md) —— 独立存放的后续演进方向与架构基底（**尚未实现，初次接入请忽略**），涵盖软故障自愈与双档心跳、纯只读观测看板与交付后复盘、验证侧多槽扇出与前置铺底、以及 L3 轻量 Epic 父子编排。
+
+---
+
+## 语言约定
+
+中文是本仓库文档与协作沟通的首要语言；代码标识符、命令行参数、协议字段与通行技术术语保留英文。
